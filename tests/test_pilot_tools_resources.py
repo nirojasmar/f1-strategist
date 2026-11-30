@@ -151,7 +151,10 @@ def test_tools_registered_for_q5_intents() -> None:
 
 
 def test_get_race_state_complete() -> None:
-    result = get_race_state(_query(), _inputs(state=_state(car=_car())))
+    metrics = MetricsSnapshot(
+        metrics={"progress.laps_remaining": _metric("progress.laps_remaining", 37.5, unit="lap")}
+    )
+    result = get_race_state(_query(), _inputs(state=_state(car=_car()), metrics=metrics))
     facts = _facts(result)
     assert result.quality is Quality.OK
     assert result.missing == ()
@@ -159,6 +162,7 @@ def test_get_race_state_complete() -> None:
     assert facts["track"] == "test"
     assert facts["current_lap"] == 20
     assert facts["total_laps"] == 57
+    assert facts["laps_remaining"] == 37.5
     assert facts["position"] == 3
     assert facts["tyre_compound"] == "medium"
     assert facts["tyre_age_laps"] == 8
@@ -179,6 +183,7 @@ def test_get_race_state_without_data() -> None:
     assert result.facts == ()
     assert "position" in result.missing
     assert "current_lap" in result.missing
+    assert "laps_remaining" in result.missing
 
 
 def test_get_race_state_stale() -> None:

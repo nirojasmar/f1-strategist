@@ -19,6 +19,7 @@ from ..config import MetricsConfig, PilotConfig, StrategyConfig
 from ..events.types import EventsSnapshot
 from ..metrics.engine import MetricsSnapshot
 from ..metrics.history import LapHistorySnapshot
+from ..metrics.types import Quality
 from ..race_state import PacketFreshness, RaceStateSnapshot
 from ..strategy.types import StrategySnapshot
 from ..weekend_profile import WeekendProfile
@@ -80,12 +81,11 @@ def _lazy(module_name: str, attribute: str) -> Any | None:
     return getattr(module, attribute, None)
 
 
-def _has_recent_telemetry(state: RaceStateSnapshot, now: float) -> bool:
+def _lap_data_freshness(state: RaceStateSnapshot) -> PacketFreshness | None:
     try:
-        freshness: PacketFreshness = state.freshness_for("lap_data")
+        return state.freshness_for("lap_data")
     except KeyError:
-        return False
-    return freshness.updated_at_monotonic is not None and not freshness.is_stale(now)
+        return None
 
 
 class PilotEngine:
@@ -252,7 +252,8 @@ class PilotEngine:
             return self._unavailable(routed)
         if routed.clarification is not None or routed.intent is Intent.UNKNOWN:
             return self._compose(routed, None, language=routed.query.language, cfg=self._config)
-        if not _has_recent_telemetry(inputs.state, now):
+        freshness = _lap_data_freshness(inputs.state)
+        if freshness is None or freshness.updated_at_monotonic is None:
             return self._compose(routed, None, language=routed.query.language, cfg=self._config)
         tool = self._tools.get(routed.intent)
         if tool is None:
@@ -275,6 +276,11 @@ class PilotEngine:
         except Exception:
             _LOGGER.exception("pilot_tool_failed intent=%s", routed.intent.value)
             return self._unavailable(routed)
+        if freshness.is_stale(now):
+            quality = (
+                Quality.STALE if result.quality in (Quality.OK, Quality.LOW) else result.quality
+            )
+            result = replace(result, stale=True, quality=quality)
         return self._compose(routed, result, language=routed.query.language, cfg=self._config)
 
     def _unavailable(self, routed: RoutedQuery) -> PilotAnswer:

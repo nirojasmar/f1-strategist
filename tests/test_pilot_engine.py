@@ -24,7 +24,7 @@ from f1_strategist.events.types import (
 )
 from f1_strategist.metrics.engine import MetricsSnapshot
 from f1_strategist.metrics.history import LapHistorySnapshot
-from f1_strategist.metrics.types import Quality
+from f1_strategist.metrics.types import Metric, Quality, Window
 from f1_strategist.offline import OfflineEventPipeline
 from f1_strategist.pilot.engine import PilotEngine, PilotInputs
 from f1_strategist.pilot.evaluation import (
@@ -46,6 +46,7 @@ from f1_strategist.pilot.types import (
     ToolResult,
 )
 from f1_strategist.race_state import (
+    CarSnapshot,
     PacketFreshness,
     RaceSessionSnapshot,
     RaceStateSnapshot,
@@ -393,42 +394,62 @@ def test_gate_failure_does_not_prevent_answer(caplog: pytest.LogCaptureFixture) 
     assert "pilot_gate_failed" in caplog.text
 
 
-def test_stale_telemetry_is_declared_by_composer_without_tool() -> None:
-    calls: list[ToolResult | None] = []
-    tools_called: list[bool] = []
-
-    def compose(routed: RoutedQuery, result: ToolResult | None, *, language, cfg):
-        calls.append(result)
-        return PilotAnswer(
-            query_id=routed.query.query_id,
-            intent=routed.intent,
-            kind=AnswerKind.ANSWER,
-            text="No hay datos recientes.",
-            message_key="pilot_no_recent_data",
-            tool_result=result,
-        )
-
-    def tool(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
-        tools_called.append(True)
-        return _result()
-
+@pytest.mark.parametrize(
+    ("question", "expected_fact", "expected_value"),
+    [
+        ("cuantas vueltas faltan", "laps_remaining", 5.5),
+        ("vida de los neumaticos", "tyre_life_laps", 9),
+    ],
+)
+def test_stale_telemetry_returns_last_data_with_warning(
+    question: str, expected_fact: str, expected_value: float
+) -> None:
+    state = replace(
+        _state(freshness=(PacketFreshness("lap_data", 1.0, 1.5),)),
+        player_car_index=0,
+        cars=(CarSnapshot(car_index=0, actual_tyre_compound="c5", tyre_age_laps=3),),
+    )
+    metrics = MetricsSnapshot(
+        metrics={
+            key: Metric(
+                key=key,
+                value=value,
+                unit="lap",
+                window=Window("instant"),
+                quality=Quality.OK,
+                sample_count=1,
+                computed_at_monotonic=1.0,
+            )
+            for key, value in (
+                ("progress.laps_remaining", 5.5),
+                ("tyres.game_lifespan_laps", 9),
+            )
+        }
+    )
     engine = PilotEngine(
         PilotConfig(),
-        snapshots=lambda: _inputs(state=_state(freshness=(PacketFreshness("lap_data", 1.0, 1.5),))),
-        route=lambda text, **kwargs: _routed(
-            PilotQuery(query_id="q", text=text, language="es", received_at=0.0),
-            Intent.FUEL_STATUS,
-        ),
-        directory=lambda state: object(),
-        tools={Intent.FUEL_STATUS: tool},
-        compose=compose,
+        snapshots=lambda: replace(_inputs(state=state), metrics=metrics),
     )
 
-    answer = engine.ask("¿Cuánto combustible queda?", now=10.0)
+    answer = engine.ask(question, now=10.0)
 
-    assert calls == [None]
-    assert tools_called == []
-    assert answer.message_key == "pilot_no_recent_data"
+    assert answer.kind is AnswerKind.ANSWER
+    assert answer.tool_result is not None
+    assert answer.tool_result.stale
+    assert "desactualizados" in answer.text.lower()
+    assert any(
+        fact.name == expected_fact and fact.value == expected_value
+        for fact in answer.tool_result.facts
+    )
+
+
+def test_missing_lap_telemetry_remains_unavailable() -> None:
+    engine = PilotEngine(PilotConfig(), snapshots=lambda: _inputs(state=_state(freshness=())))
+
+    answer = engine.ask("cuantas vueltas faltan", now=10.0)
+
+    assert answer.kind is AnswerKind.UNAVAILABLE
+    assert answer.tool_result is None
 
 
 def test_followup_is_scheduled_and_its_failure_is_isolated(

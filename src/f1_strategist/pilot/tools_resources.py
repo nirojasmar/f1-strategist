@@ -135,6 +135,13 @@ def get_race_state(query: RoutedQuery, inputs: ToolInputs) -> ToolResult:
     _add_state(facts, missing, "track", session.track, None, stale)
     _add_state(facts, missing, "current_lap", inputs.state.current_lap, "lap", stale)
     _add_state(facts, missing, "total_laps", session.total_laps, "lap", stale)
+    _add_metric(
+        facts,
+        missing,
+        "laps_remaining",
+        inputs.metrics.get("progress.laps_remaining"),
+        FactKind.ESTIMATED,
+    )
     if car is not None:
         _add_state(facts, missing, "position", car.position, None, stale)
         _add_state(facts, missing, "tyre_compound", car.actual_tyre_compound, None, stale)

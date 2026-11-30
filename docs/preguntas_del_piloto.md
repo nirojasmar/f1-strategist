@@ -43,6 +43,10 @@ herramientas se registran en `src/f1_strategist/pilot/__init__.py`; cada una
 recibe `ToolInputs` y devuelve un `ToolResult`. Las preguntas que necesitan datos
 que no están disponibles o actuales no inventan un valor: la respuesta declara
 lo que falta o está obsoleto.
+Si el juego deja de enviar telemetría al pausarse, se muestran los últimos datos
+disponibles con un aviso de que están desactualizados; no se supone que sigan
+vigentes si la transmisión se interrumpe por otro motivo. El estado de carrera
+incluye las vueltas restantes estimadas cuando esa métrica está disponible.
 
 ## Composición de la respuesta
 
