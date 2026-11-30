@@ -1085,10 +1085,33 @@ La Fase 7 está implementada y documentada; los cuatro comandos locales pasan en
 
 1.  **CI Linux y entrada de texto:** repetir Ruff, formato, Pyright y pytest en Linux y completar la prueba manual
     de acentos en Windows y Linux (UP-5).
-2.  **Validación con el usuario:** recopilar las 30 preguntas reales (UP-1), revisar tono y vocabulario (UP-2),
+2.  **Validación con el usuario:** revisar las preguntas UP-1 recibidas, revisar tono y vocabulario (UP-2),
     probar preguntas en una sesión (UP-3) y confirmar la semántica del silenciado (UP-4).
 3.  **Fases siguientes:** avanzar a la Fase 8 después de cerrar la validación de Fase 7. La semántica del MFD,
     S10-R1/S10-H1 y la calibración con condiciones variadas siguen pendientes de sus fases correspondientes.
+
+### UP-1 --- Muestras de preguntas recibidas
+
+-   `plans/misc/sample_driver_questions.txt` contiene 30 frases propias y sus intenciones esperadas.
+    El archivo es una referencia manual: no se carga automáticamente ni forma parte del conjunto que ejecuta
+    `pilot eval`; ese conjunto se mantiene en `tests/fixtures/pilot_questions/`.
+-   Se probaron las 30 frases con el router actual. Ya reconoce, entre otras, preguntas de lluvia, estado
+    de ruedas, distancias a pilotos/equipo, comparación de ritmo y recomendación de estrategia. Las referencias
+    a Max, Hamilton y Piastri se deben validar con la parrilla real de la sesión, no con la parrilla sintética
+    de evaluación.
+-   Pendientes de calibración del enrutador: «No me siento cómodo con las llantas», «Cómo van mis tiempos?»,
+    «Paro?», «En cuánto escampa?» e «Estoy mejorando?». «Cuál es mi posición real?» y «posición estimada»
+    pueden entrar como estado general, pero eso no satisface la petición de una posición proyectada.
+    «Cuál es la posición de Pastri» tampoco resuelve el error de nombre como Piastri; «Ritmo con ver estapen»
+    coincide por el prefijo «ver», no por reconocer la expresión completa.
+-   Hay peticiones que no son un ajuste de umbral o frases: silenciar por voz, medir cuánto hace que paró
+    otro piloto, pronosticar la posición tras las paradas obligatorias, calcular cuándo se seca la pista y
+    hallar el crono necesario para alcanzar a un rival requieren confirmar alcance y añadir capacidad.
+    Las preguntas de cultura general/inyección deben seguir fuera de alcance. «Repite por favor» es una
+    respuesta deseada para entrada ininteligible, distinta de devolver simplemente `unknown`.
+-   Siguiente paso: incorporar las frases con etiquetas y resultados esperados al fixture de evaluación,
+    luego ajustar catálogo/intenciones solo donde fallen las pruebas; documentar como bloqueadas las
+    capacidades nuevas hasta acordar su alcance.
 
 ## 11. Pendientes y decisiones abiertas
 
