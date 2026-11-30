@@ -65,12 +65,12 @@ Documentos de diseño:
 | 0. Definición y entorno | Parcial | Repo, CI definido, config, receptor y guía de firewall listos. Validada la recepción desde otro PC de la red local y en Linux real. |
 | 1. Receptor, parser y estado | Implementada; CI verde | Snapshots inmutables de sesión y coches, daños, frescura por grupo, eventos y resumen de consola. |
 | 2. Métricas e histórico | Implementada; validación parcial | A1--A4, B1--B3, C1--C4/C2b, D1--D9, E1--E4 y F2--F4 implementados. F3 y la documentación se actualizaron según O5; la semántica/tolerancia del MFD sigue abierta aunque la validación local actual pasa. |
-| 3. Grabación y replay | Implementada; validación local completa | G1--G8 implementados sobre SQLite versionado (v7 tras las migraciones de Fase 4), `play`/`replay`, datasets, huella y `verify`, grabador en vivo e `ingest`, inspección con `sessions`, pruebas E2E y benchmarks. Documentación en `docs/almacenamiento_sqlite.md`. Queda repetir CI en Linux y macOS. |
-| 3.5. Perfil del fin de semana | Implementada; validación local Windows | P1--P8 implementadas. Esquema SQLite v5, enlace de sesiones, resúmenes de tandas, inventario, perfil versionado y métricas `profile.*`; la prueba integrada cubre práctica, clasificación, carrera y reingesta con huella estable. Validación Linux por CI pendiente. |
-| 4. Motor de estrategia | Implementada; validación local Windows | Ola 0 cerrada; S5--S8 cubren evaluación, decisión, motor integrado y registro SQLite; S9 añade panel y comandos; S12 corrige los hallazgos de Sakhir (vida del neumático, carril parcial y estados del HUD); S13 incorpora prior por circuito y rango de reincorporación; S10 añade pruebas analíticas, de captura real y de rendimiento; S11 documenta el modelo. Quedan las incidencias S10-R1 (rendimiento) y S10-H1 (huella entre velocidades) y repetir CI en Linux. |
-| 5. Event Detector y Event Gate | Implementada; validación local Windows | E1--E12 implementadas: 15 reglas, ciclo de vida con persistencia e histéresis, compuerta ordenada con motivos, avisos `AgentAlert`, registro SQLite v8 (`detected_events`, `gate_decisions`, `gate_fingerprint`) y comandos `events show/summary/simulate`. Documentación en `docs/eventos_y_gate.md`. Queda repetir CI en Linux y la validación con capturas reales (E12-R1). |
-| 6. Integración del LLM | Implementada; validación local completa | L1--L13 implementadas: tipos y configuración, cliente OpenAI-compatible, contexto, prompts, validador, plantillas, comunicador, SQLite v9, consola, diagnóstico `llm check/bench`, evaluación, pruebas sintéticas y documentación. Candidato medido: Gemma 4 E2B IT Q4_K_S; quedan repetir CI en Linux y ampliar validación real. |
-| 7. Preguntas del piloto | Implementada; validación local Windows | Q1--Q16 implementadas: router, herramientas y respuestas deterministas, diálogo, consola, preguntas guiadas, evaluación y trazabilidad SQLite v11. Umbrales de salida medidos documentados; falta repetir CI en Linux y validar manualmente la entrada con acentos (UP-5). |
+| 3. Grabación y replay | Implementada; CI verde | G1--G8 implementados sobre SQLite versionado (v7 tras las migraciones de Fase 4), `play`/`replay`, datasets, huella y `verify`, grabador en vivo e `ingest`, inspección con `sessions`, pruebas E2E y benchmarks. Documentación en `docs/almacenamiento_sqlite.md`. CI de Fase 7 pasó en Ubuntu, Windows y macOS. |
+| 3.5. Perfil del fin de semana | Implementada; CI verde | P1--P8 implementadas. Esquema SQLite v5, enlace de sesiones, resúmenes de tandas, inventario, perfil versionado y métricas `profile.*`; la prueba integrada cubre práctica, clasificación, carrera y reingesta con huella estable. CI de Fase 7 pasó en Ubuntu, Windows y macOS; falta validar un fin de semana completo con captura real. |
+| 4. Motor de estrategia | Implementada; CI verde | Ola 0 cerrada; S5--S8 cubren evaluación, decisión, motor integrado y registro SQLite; S9 añade panel y comandos; S12 corrige los hallazgos de Sakhir; S13 incorpora prior por circuito y rango de reincorporación; S10 añade pruebas analíticas y de captura real; S11 documenta el modelo. S10-H1 (huella entre velocidades) está resuelta. Solo queda S10-R1: el benchmark de rendimiento sigue por encima del criterio (actualmente `xfail`, ~13,2 ms de media y ~15,7 ms p99). CI de Fase 7 pasó en los tres sistemas operativos. |
+| 5. Event Detector y Event Gate | Implementada; CI verde | E1--E12 implementadas: 15 reglas, ciclo de vida con persistencia e histéresis, compuerta ordenada con motivos, avisos `AgentAlert`, registro SQLite v8 (`detected_events`, `gate_decisions`, `gate_fingerprint`) y comandos `events show/summary/simulate`. Documentación en `docs/eventos_y_gate.md`. E12-R1 cerrada: las pruebas reales de Sakhir, Baku y Monza pasan localmente (3 pruebas, 158 s); CI de Fase 7 pasó en Ubuntu, Windows y macOS. |
+| 6. Integración del LLM | Implementada; CI verde | L1--L13 implementadas: tipos y configuración, cliente OpenAI-compatible, contexto, prompts, validador, plantillas, comunicador, SQLite v9, consola, diagnóstico `llm check/bench`, evaluación, pruebas sintéticas y documentación. Candidato medido: Gemma 4 E2B IT Q4_K_S; CI de Fase 7 pasó en los tres sistemas operativos y queda ampliar validación real del LLM. |
+| 7. Preguntas del piloto | Implementada; CI verde | Q1--Q16 implementadas: router, herramientas y respuestas deterministas, diálogo, consola, preguntas guiadas, evaluación y trazabilidad SQLite v11. CI de Fase 7 pasó en Ubuntu, Windows y macOS; pendientes las validaciones manuales UP-2 a UP-5 y la integración/evaluación de UP-1. |
 | 8--10 | No iniciadas | |
 
 ## 5. Qué está verificado y qué no
@@ -281,14 +281,11 @@ Documentos de diseño:
     `unavailable` hasta configurarlos.
 -   El fixture real de F3 no incluye lluvia ni safety car; las tolerancias bajo esas condiciones siguen
     sin verificar.
--   La Fase 3.5 solo está validada en Windows: CI en Linux y macOS queda pendiente (Docker no tiene
-    daemon disponible y WSL solo muestra la distribución interna `docker-desktop`). El perfil del fin de
-    semana tampoco se ha probado todavía contra capturas reales de un fin de semana completo.
--   La Fase 4 aún requiere validar el motor con capturas reales y completar E2E/rendimiento de S10. La nueva
-    captura de Sakhir contiene alta degradación y safety car, pero las observaciones del HUD no identifican
-    por sí solas la causa de los datos faltantes ni validan las decisiones del motor; tampoco se ha medido
-    el requisito de rendimiento de S7 (<1 ms medio).
--   Queda volver a ejecutar CI de GitHub Actions después de la Ola 5.
+-   El perfil de la Fase 3.5 todavía no se ha validado con una captura real de un fin de semana completo.
+-   El motor de estrategia ya tiene cobertura E2E y de capturas reales. S10-H1 está resuelta; S10-R1
+    sigue abierta porque el benchmark objetivo permanece como `xfail` (~13,2 ms de media / ~15,7 ms p99,
+    frente al criterio de 1 ms / 5 ms).
+-   La CI de Fase 7 pasó en Ubuntu, Windows y macOS en el commit `3b4c418` (30 de noviembre de 2026).
 
 ## 6. Bitácora
 
@@ -1088,7 +1085,7 @@ La Fase 7 está implementada y documentada; los cuatro comandos locales pasan en
 2.  **Validación con el usuario:** revisar las preguntas UP-1 recibidas, revisar tono y vocabulario (UP-2),
     probar preguntas en una sesión (UP-3) y confirmar la semántica del silenciado (UP-4).
 3.  **Fases siguientes:** avanzar a la Fase 8 después de cerrar la validación de Fase 7. La semántica del MFD,
-    S10-R1/S10-H1 y la calibración con condiciones variadas siguen pendientes de sus fases correspondientes.
+    S10-R1 y la calibración del modelo con condiciones variadas siguen pendientes; S10-H1 ya está resuelta.
 
 ### UP-1 --- Muestras de preguntas recibidas
 
@@ -1115,11 +1112,11 @@ La Fase 7 está implementada y documentada; los cuatro comandos locales pasan en
 
 ## 11. Pendientes y decisiones abiertas
 
--   Captura más variada: safety car y, si es posible, lluvia.
--   Incidencias del motor de estrategia: reducir el coste por evaluación (S10-R1) y excluir los relojes
-    monotónicos de la huella de entradas para que sea idéntica entre velocidades de reproducción (S10-H1).
--   Validación del detector con capturas reales: repetir Sakhir, Baku y Monza en CI Linux y revisar falsos
-    positivos y negativos (E12-R1).
+-   Captura con lluvia y otras condiciones variadas; safety car ya está cubierto por Sakhir y las pruebas E12.
+-   Reducir el coste por evaluación del motor de estrategia (S10-R1); S10-H1 quedó resuelta al excluir los
+    relojes monotónicos de la huella y conservar la clasificación de obsolescencia.
+-   E12-R1 quedó cerrada: las pruebas reales de Sakhir, Baku y Monza pasan localmente; CI de Fase 7 también
+    pasó en Ubuntu, Windows y macOS.
 -   Completar UE2 con una carrera donde mantener sea claramente mejor que parar.
 -   Probar la topología de red local con dos PC; decidir envío dirigido o broadcast y política de
     filtrado por IP de origen.
@@ -1127,5 +1124,5 @@ La Fase 7 está implementada y documentada; los cuatro comandos locales pasan en
     voz; framework del front-end de la GUI; empaquetado de escritorio;
     fórmulas de degradación y simulación de paradas; umbrales iniciales; idioma por defecto y cambio en
     caliente.
--   Ejecutar CI de GitHub Actions después de la Fase 5; la calibración de parámetros abiertos y las
-    condiciones de lluvia o safety car quedan para fases posteriores con capturas variadas.
+-   Calibrar los parámetros abiertos y validar el modelo con lluvia y otras condiciones aún no cubiertas.
+    La CI de Fase 7 ya pasó en Ubuntu, Windows y macOS; no queda pendiente ejecutarla «después de la Fase 5».
