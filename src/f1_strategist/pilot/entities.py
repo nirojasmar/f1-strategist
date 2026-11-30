@@ -6,6 +6,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from enum import StrEnum
 
 from ..config import PilotConfig
@@ -275,7 +276,10 @@ def resolve_driver(
     if exact:
         return _select(raw, exact, directory)
     prefixed = [item for item in directory.candidates if _name_matches(item, text, prefix=True)]
-    return _select(raw, prefixed, directory)
+    if prefixed:
+        return _select(raw, prefixed, directory)
+    fuzzy = [item for item in directory.candidates if _name_matches_fuzzy(item, text)]
+    return _select(raw, fuzzy, directory)
 
 
 class DialogueState:
@@ -451,6 +455,33 @@ def _name_matches(candidate: DriverCandidate, text: str, *, prefix: bool) -> boo
     if not prefix:
         return False
     return all(any(len(word) >= 3 and token.startswith(word) for token in tokens) for word in query)
+
+
+# Tolerancia para errores de tecleo o transcripción de nombres ("Pastri" -> Piastri,
+# "ver estapen" -> Verstappen). Solo se usa cuando exacto y prefijo fallan.
+_FUZZY_MIN_LENGTH = 5
+_FUZZY_RATIO = 0.85
+_FUZZY_MAX_LEN_DIFF = 2
+
+
+def _fuzzy_name_equal(a: str, b: str) -> bool:
+    if len(a) < _FUZZY_MIN_LENGTH or len(b) < _FUZZY_MIN_LENGTH:
+        return False
+    if abs(len(a) - len(b)) > _FUZZY_MAX_LEN_DIFF:
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= _FUZZY_RATIO
+
+
+def _name_matches_fuzzy(candidate: DriverCandidate, text: str) -> bool:
+    tokens = normalize_text(candidate.name).split()
+    query = text.split()
+    if not tokens or not query:
+        return False
+    if all(any(_fuzzy_name_equal(word, token) for token in tokens) for word in query):
+        return True
+    # Una expresión partida en varios tokens ("ver estapen") se compara unida.
+    joined = "".join(query)
+    return any(_fuzzy_name_equal(joined, token) for token in tokens)
 
 
 def _parse_number(text: str) -> int | None:

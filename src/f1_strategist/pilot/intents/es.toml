@@ -108,6 +108,8 @@ negative = [
 "paro ahora" = 0.95
 "parar ahora" = 0.95
 "y si paro" = 0.95
+"si paro" = 0.9
+"paro" = 0.9
 "podemos parar" = 0.9
 "plan de paradas" = 0.95
 "merece la pena parar" = 0.95
@@ -213,6 +215,7 @@ negative = [
 [intents.tyre_life.keywords]
 "neumaticos" = 0.8
 "ruedas" = 0.75
+"llantas" = 0.75
 "gomas" = 0.6
 "degradacion" = 0.6
 "compuesto" = 0.5
@@ -255,9 +258,11 @@ negative = [
 "pierdo tiempo" = 0.9
 "por que pierdo" = 0.9
 "empeoraron los tiempos" = 0.9
+"como van mis tiempos" = 0.95
 
 [intents.pace_diagnosis.keywords]
 "perdiendo" = 0.7
+"mejorando" = 0.7
 "perdemos" = 0.7
 "lento" = 0.6
 "ritmo" = 0.6
@@ -486,3 +491,4 @@ negative = [
 "chubascos" = 0.6
 "tormenta" = 0.7
 "paraguas" = 0.6
+"escampa" = 0.8

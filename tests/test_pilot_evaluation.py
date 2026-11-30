@@ -5,6 +5,7 @@ import re
 import shutil
 import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -162,6 +163,7 @@ _STOP_TOKENS = frozenset(
         "segundos",
         "tengo",
         "undercut",
+        "van",
         "viable",
         "voy",
     }
@@ -229,6 +231,27 @@ def _fake_resolve(
                 options=matches,
                 expires_at=30.0,
             )
+    for token in tokens:
+        if len(token) < 5 or token in _STOP_TOKENS:
+            continue
+        matches = tuple(
+            c
+            for c in ordered
+            if any(
+                len(part) >= 5
+                and abs(len(part) - len(token)) <= 2
+                and SequenceMatcher(None, token, part).ratio() >= 0.85
+                for part in _normalize(c.name).split()
+            )
+        )
+        if len(matches) == 1:
+            return [EntityRef(raw=token, car_index=matches[0].car_index, candidates=matches)], None
+        if len(matches) > 1:
+            return [EntityRef(raw=token, candidates=matches)], Clarification(
+                message_key="pilot.clarify_driver",
+                options=matches,
+                expires_at=30.0,
+            )
     return [], None
 
 
@@ -269,6 +292,7 @@ def _fake_router(
             "paramos",
             "box",
             "si paro",
+            "paro",
             "parar",
             "entramos ahora",
             "seguimos fuera",
@@ -291,6 +315,8 @@ def _fake_router(
             "empeoraron",
             "caida de ritmo",
             "pasando con el ritmo",
+            "como van mis tiempos",
+            "mejorando",
         )
     ):
         intent, confidence = Intent.PACE_DIAGNOSIS, 0.90
@@ -310,6 +336,7 @@ def _fake_router(
             "temperatura",
             "intermedios",
             "pronostico",
+            "escampa",
         )
     ):
         intent, confidence = Intent.WEATHER_FORECAST, 0.91
@@ -339,6 +366,10 @@ def _fake_router(
             "neumaticos lleva",
             "paradas lleva",
             "ritmo lleva",
+            "comparado al",
+            "ritmo de",
+            "ritmo con",
+            "posicion de",
         )
     ):
         intent, confidence = Intent.COMPARE_DRIVER, 0.90
@@ -353,6 +384,7 @@ def _fake_router(
             "desgaste",
             "juego",
             "compuesto llevo",
+            "llantas",
         )
     ):
         intent, confidence = Intent.TYRE_LIFE, 0.92
@@ -368,6 +400,8 @@ def _fake_router(
             "vuelta estamos",
             "va la carrera",
             "estado general",
+            "mi posicion",
+            "posicion estimada",
         )
     ):
         intent, confidence = Intent.GENERAL_RACE_STATE, 0.90

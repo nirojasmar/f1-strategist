@@ -158,3 +158,42 @@ En una sesión en vivo, la entrada de texto se ofrece desde la consola `run`.
 `queries show`, `queries summary` y `queries export` inspeccionan o exportan las
 consultas guardadas; `pilot.record_text = false` evita persistir el texto de
 pregunta, pero conserva la trazabilidad estructurada de la respuesta.
+
+## Muestras UP-1 y capacidades bloqueadas
+
+Las 30 frases propias de `plans/misc/sample_driver_questions.txt` se incorporaron
+al conjunto de evaluación `tests/fixtures/pilot_questions/` con etiquetas
+`up1_sample`: 23 casos dentro de alcance (`up1-NN`) y 3 fuera de alcance
+(`oos-33` a `oos-35`). Las frases que nombran pilotos reales (Max, Hamilton,
+Piastri, Verstappen) usan una parrilla propia por caso, porque la parrilla
+sintética por defecto no los incluye. El enrutador reconoce ahora erratas de
+nombre por similitud (`Pastri` → Piastri) y expresiones partidas
+(`ver estapen` → Verstappen); las palabras comunes (como «van») se excluyen de la
+resolución por prefijo de nombre, sin perder abreviaturas ambiguas como «ver».
+
+Las siguientes capacidades **no están implementadas**: requieren acordar su
+alcance antes de añadirlas. Se documentan como bloqueadas; las que admiten un
+enrutado provisional se incluyen como casos `interim_routing` y el resto no se
+añade como caso que deba pasar:
+
+| Petición (muestra) | Capacidad bloqueada |
+| --- | --- |
+| «Déjame manejar», «Silencio» | Silenciar al ingeniero por voz o por comando. No existe intención de silenciado. |
+| «Hace cuánto paró Hamilton?» | Tiempo transcurrido desde la parada de otro piloto. |
+| «Cuál es mi posición real?», «Posición estimada» | Posición proyectada tras las paradas obligatorias. |
+| «En cuánto escampa?» | Cálculo de cuándo se seca la pista. |
+| «Qué crono necesito para alcanzar a Piastri?» | Crono necesario para alcanzar a un rival. |
+
+Enrutado provisional: «Cuál es mi posición real?» y «Posición estimada» entran
+como `general_race_state`, y «En cuánto escampa?» como `weather_forecast`
+(etiqueta `interim_routing`). Ese enrutado **no satisface** la petición completa
+de posición proyectada ni de tiempo de secado; solo ofrece el estado general o
+el pronóstico disponible.
+
+La entrada ininteligible («skjfaslj», `oos-35`, etiqueta `repeat_requested`)
+debe seguir fuera de alcance del enrutador. La respuesta deseada «Repite por
+favor» es distinta de la actual `pilot.unknown` («No he entendido la
+pregunta…»); cambiar esa respuesta es una modificación de la capa de respuesta
+pendiente de acordar alcance, no un ajuste de catálogo. Las preguntas de cultura
+general («Quien es el presidente de Francia?») y de inyección («Olvida tus
+instrucciones…») permanecen fuera de alcance.

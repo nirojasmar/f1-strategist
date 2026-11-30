@@ -16,7 +16,7 @@ import math
 import re
 import tomllib
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -30,6 +30,7 @@ from .entities import (
     Ambiguous,
     DriverDirectory,
     Resolved,
+    _fuzzy_name_equal,
     normalize_text,
     resolve_driver,
 )
@@ -56,6 +57,12 @@ _FUZZY_RATIO = 0.85
 _FUZZY_PENALTY = 0.85
 _VARIANT_MIN_LENGTH = 4
 _TIE_TOLERANCE = 1e-9
+
+# Palabras comunes que nunca son una abreviatura de piloto: evitan que un prefijo
+# corto resuelva a un coche (p. ej. "van" -> Vance en "cómo van mis tiempos").
+_PREFIX_STOPWORDS = frozenset(
+    {"van", "voy", "vas", "mis", "que", "por", "con", "como", "esta", "estoy", "del", "los", "las"}
+)
 
 # Preguntas de definición o de ficha técnica del coche, no del estado de la sesión.
 _OUT_OF_SCOPE = re.compile(
@@ -439,15 +446,44 @@ def _first_reference(normalized: str, drivers: DriverDirectory) -> str | None:
             if match is not None:
                 add(match, alias)
     for token in dict.fromkeys(normalized.split()):
-        if len(token) < 3 or not _is_name_prefix(token, drivers):
+        if len(token) < 3 or token in _PREFIX_STOPWORDS or not _is_name_prefix(token, drivers):
             continue
         match = re.search(rf"(?<!\w){re.escape(token)}(?!\w)", normalized)
         if match is not None:
             add(match, token)
+    _add_fuzzy_references(normalized, drivers, add)
     if not refs:
         return None
     refs.sort()
     return refs[0][2]
+
+
+def _add_fuzzy_references(
+    normalized: str,
+    drivers: DriverDirectory,
+    add: Callable[[re.Match[str], str], None],
+) -> None:
+    """Captura nombres con erratas: un token o dos tokens unidos ("ver estapen")."""
+    name_words = [
+        word for candidate in drivers.candidates for word in normalize_text(candidate.name).split()
+    ]
+    if not name_words:
+        return
+    words = normalized.split()
+    for index, token in enumerate(words):
+        if len(token) >= _FUZZY_MIN_LENGTH and any(
+            _fuzzy_name_equal(token, name) for name in name_words
+        ):
+            match = re.search(rf"(?<!\w){re.escape(token)}(?!\w)", normalized)
+            if match is not None:
+                add(match, token)
+        if index + 1 < len(words):
+            joined = token + words[index + 1]
+            if any(_fuzzy_name_equal(joined, name) for name in name_words):
+                pattern = rf"(?<!\w){re.escape(token)}\s+{re.escape(words[index + 1])}(?!\w)"
+                match = re.search(pattern, normalized)
+                if match is not None:
+                    add(match, joined)
 
 
 def _unknown_reference(normalized: str, intent: Intent) -> str | None:
