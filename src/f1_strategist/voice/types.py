@@ -16,6 +16,10 @@ from types import MappingProxyType
 from typing import Any
 
 
+class VoiceError(Exception):
+    """Error base del subsistema de voz (síntesis, dispositivos, micrófono, STT)."""
+
+
 class SpeechPriority(StrEnum):
     """Prioridad de un mensaje en la cola de habla."""
 
@@ -114,7 +118,9 @@ class Utterance:
 
     def __post_init__(self) -> None:
         _check_text("utterance_id", self.utterance_id)
-        _check_text("text", self.text)
+        # text vacío representa «sin voz» (V6); no es un error de protocolo.
+        if not isinstance(self.text, str):
+            raise ValueError("text debe ser texto")
         _check_finite("confidence", self.confidence)
         _check_range("confidence", self.confidence, 0.0, 1.0)
         _check_finite("duration_s", self.duration_s)
@@ -399,6 +405,7 @@ __all__ = [
     "SpeechPriority",
     "SpeechRequest",
     "Utterance",
+    "VoiceError",
     "VoiceSnapshot",
     "VoiceState",
 ]

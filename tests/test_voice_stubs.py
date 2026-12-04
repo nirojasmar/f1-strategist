@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from f1_strategist.playback import PlaybackSession
+from f1_strategist.ports import SessionPort
 from f1_strategist.session import CaptureSession
 from f1_strategist.voice.types import VoiceState
 
 
 def _assert_disabled(session: CaptureSession | PlaybackSession) -> None:
-    assert session.voice_snapshot().state is VoiceState.DISABLED
+    # Comprobación estructural: el stub debe satisfacer el protocolo SessionPort.
+    port: SessionPort = session
+    assert port.voice_snapshot().state is VoiceState.DISABLED
 
-    session.set_voice(mute=True, volume=0.5, rate=1.5)
+    port.set_voice(mute=True, volume=0.5, rate=1.5)
 
-    snapshot = session.voice_snapshot()
+    snapshot = port.voice_snapshot()
     assert snapshot.state is VoiceState.DISABLED
     assert snapshot.muted is False
     assert snapshot.volume == 1.0

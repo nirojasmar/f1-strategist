@@ -12,6 +12,7 @@ from f1_strategist.voice.types import (
     SpeechPriority,
     SpeechRequest,
     Utterance,
+    VoiceError,
     VoiceSnapshot,
     VoiceState,
 )
@@ -130,6 +131,24 @@ def test_utterance_rejects_invalid_values(kwargs: dict[str, object]) -> None:
     values.update(kwargs)
     with pytest.raises(ValueError):
         Utterance.from_dict(values)
+
+
+def test_utterance_allows_empty_text_as_silence() -> None:
+    utterance = Utterance(
+        utterance_id="utterance-silence",
+        text="",
+        confidence=0.0,
+        duration_s=0.0,
+        stt_s=0.1,
+        language="es",
+    )
+    assert Utterance.from_json(utterance.to_json()) == utterance
+
+
+def test_voice_error_is_a_base_exception() -> None:
+    assert issubclass(VoiceError, Exception)
+    with pytest.raises(VoiceError):
+        raise VoiceError("falló la síntesis")
 
 
 @pytest.mark.parametrize(

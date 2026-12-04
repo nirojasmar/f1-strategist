@@ -236,6 +236,17 @@ def test_api_token_can_come_from_environment(
     assert load_config(path).api.resolved_token == "env-token"
 
 
+def test_blank_api_token_from_env_is_rejected_off_loopback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("F1_API_TOKEN", "   ")
+    path = tmp_path / "config.toml"
+    path.write_text('[api]\nhost = "0.0.0.0"\n', encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="api.token"):
+        load_config(path)
+
+
 def test_api_token_never_appears_in_representations() -> None:
     cfg = AppConfig(api=ApiConfig(token=SecretStr("api-secret-value")))
 
@@ -259,8 +270,12 @@ def test_api_token_never_appears_in_representations() -> None:
         "[voice]\nmax_utterance_s = 0\n",
         "[voice]\nmin_stt_confidence = -0.1\n",
         "[voice]\nconfirm_below = 1.1\n",
+        "[voice]\nmin_stt_confidence = 0.9\nconfirm_below = 0.5\n",
+        "[voice]\nno_speech_threshold = -0.1\n",
+        "[voice]\nno_speech_threshold = 1.1\n",
         "[voice]\nclave_desconocida = 1\n",
         '[api]\nhost = "no-es-ip"\n',
+        '[api]\nhost = "0.0.0.0"\ntoken = "   "\n',
         "[api]\nport = 70000\n",
         "[api]\nstate_hz = 9\n",
         "[api]\nstate_hz = 21\n",

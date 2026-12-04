@@ -536,8 +536,14 @@ class VoiceConfig(BaseModel):
     min_stt_confidence: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     confirm_below: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
     ack_tone: bool = True
-    no_speech_threshold: float | None = Field(default=None, allow_inf_nan=False)
+    no_speech_threshold: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     record_audio: bool = False
+
+    @model_validator(mode="after")
+    def _validate_stt_band(self) -> VoiceConfig:
+        if self.min_stt_confidence > self.confirm_below:
+            raise ValueError("min_stt_confidence debe ser menor o igual que confirm_below")
+        return self
 
 
 class ApiConfig(BaseModel):
@@ -570,8 +576,8 @@ class ApiConfig(BaseModel):
     def resolved_token(self) -> str | None:
         """Token explícito o, si falta, el de ``F1_API_TOKEN``."""
         if self.token is not None:
-            return self.token.get_secret_value() or None
-        return os.environ.get("F1_API_TOKEN") or None
+            return self.token.get_secret_value().strip() or None
+        return (os.environ.get("F1_API_TOKEN") or "").strip() or None
 
 
 class AppConfig(BaseModel):
