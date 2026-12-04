@@ -3,9 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from f1_strategist.config import (
+    ApiConfig,
     AppConfig,
     ConfigError,
     MetricsConfig,
@@ -170,3 +171,109 @@ def test_overrides_are_validated() -> None:
     assert cfg.telemetry.listen_port == 30000
     with pytest.raises(ConfigError):
         apply_overrides(AppConfig(), listen_address="basura")
+
+
+def test_voice_api_and_new_pilot_parameters_default_off() -> None:
+    cfg = AppConfig()
+
+    assert cfg.voice.enabled is False
+    assert cfg.voice.language == "es"
+    assert cfg.voice.volume == 1.0
+    assert cfg.voice.rate == 1.0
+    assert cfg.voice.ptt_udp_action == 1
+    assert cfg.voice.speak_informational is False
+    assert cfg.api.enabled is False
+    assert cfg.api.host == "127.0.0.1"
+    assert cfg.api.port == 8765
+    assert cfg.api.token is None
+    assert cfg.api.state_hz == 10
+    assert cfg.agent.mute_keeps_critical is True
+    assert cfg.pilot.mandatory_rule_min_laps == 6
+    assert cfg.pilot.catch_horizon_laps == 5
+
+
+def test_voice_and_api_sections_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("F1_API_TOKEN", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[voice]\nenabled = true\nvolume = 0.5\nrate = 1.5\nptt_udp_action = 12\n"
+        "speak_informational = true\n"
+        '[api]\nenabled = true\nhost = "0.0.0.0"\nport = 9000\n'
+        'token = "secret-token"\nstate_hz = 20\nmax_clients = 2\n',
+        encoding="utf-8",
+    )
+
+    cfg = load_config(path)
+
+    assert cfg.voice.enabled is True
+    assert cfg.voice.volume == 0.5
+    assert cfg.voice.rate == 1.5
+    assert cfg.voice.ptt_udp_action == 12
+    assert cfg.voice.speak_informational is True
+    assert cfg.api.enabled is True
+    assert cfg.api.port == 9000
+    assert cfg.api.state_hz == 20
+    assert cfg.api.max_clients == 2
+    assert cfg.api.resolved_token == "secret-token"
+
+
+def test_non_loopback_api_requires_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("F1_API_TOKEN", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text('[api]\nhost = "0.0.0.0"\n', encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="api.token"):
+        load_config(path)
+
+
+def test_api_token_can_come_from_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("F1_API_TOKEN", "env-token")
+    path = tmp_path / "config.toml"
+    path.write_text('[api]\nhost = "192.168.1.5"\n', encoding="utf-8")
+
+    assert load_config(path).api.resolved_token == "env-token"
+
+
+def test_api_token_never_appears_in_representations() -> None:
+    cfg = AppConfig(api=ApiConfig(token=SecretStr("api-secret-value")))
+
+    assert "api-secret-value" not in repr(cfg)
+    assert "api-secret-value" not in repr(cfg.api)
+    assert "api-secret-value" not in str(cfg.model_dump())
+    assert "api-secret-value" not in cfg.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        "[voice]\nptt_udp_action = 0\n",
+        "[voice]\nptt_udp_action = 13\n",
+        "[voice]\nvolume = -0.1\n",
+        "[voice]\nvolume = 1.1\n",
+        "[voice]\nrate = 0.4\n",
+        "[voice]\nrate = 2.1\n",
+        "[voice]\ninterrupt_ms = 0\n",
+        "[voice]\nmax_age_s = 0\n",
+        "[voice]\nmax_utterance_s = 0\n",
+        "[voice]\nmin_stt_confidence = -0.1\n",
+        "[voice]\nconfirm_below = 1.1\n",
+        "[voice]\nclave_desconocida = 1\n",
+        '[api]\nhost = "no-es-ip"\n',
+        "[api]\nport = 70000\n",
+        "[api]\nstate_hz = 9\n",
+        "[api]\nstate_hz = 21\n",
+        "[api]\nmax_clients = 0\n",
+        "[api]\nclient_queue = 0\n",
+        "[api]\nclave_desconocida = 1\n",
+    ],
+)
+def test_invalid_voice_and_api_config_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml: str
+) -> None:
+    monkeypatch.delenv("F1_API_TOKEN", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text(toml, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path)

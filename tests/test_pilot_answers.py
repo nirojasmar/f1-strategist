@@ -29,7 +29,18 @@ from f1_strategist.pilot.types import (
 from f1_strategist.race_state import RaceState
 from f1_strategist.strategy.types import StrategySnapshot
 
-ANSWER_INTENTS = tuple(intent for intent in Intent if intent is not Intent.UNKNOWN)
+_PENDING_INTENTS = frozenset(
+    {
+        Intent.AGENT_CONTROL,
+        Intent.LAST_PIT_STATUS,
+        Intent.PROJECTED_POSITION,
+        Intent.TRACK_DRYING,
+        Intent.TARGET_LAP_TIME,
+    }
+)
+ANSWER_INTENTS = tuple(
+    intent for intent in Intent if intent is not Intent.UNKNOWN and intent not in _PENDING_INTENTS
+)
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 

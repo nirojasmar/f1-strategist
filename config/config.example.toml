@@ -201,6 +201,8 @@ language = "es"
 max_words = 30
 max_chars = 220
 critical_uses_llm = false
+# El silenciado no calla los avisos críticos (decisión G11).
+mute_keeps_critical = true
 timeout_critical_s = 1.5
 timeout_strategic_s = 10.0
 timeout_informational_s = 10.0
@@ -242,7 +244,60 @@ pace_trend_stable_s = 0.05
 # Horizonte y vueltas limpias mínimas de la estimación de undercut.
 undercut_horizon_laps = 3
 undercut_min_rival_clean_laps = 3
+# Longitud mínima de carrera para la regla de compuesto obligatorio (V19).
+mandatory_rule_min_laps = 6
+# Vueltas por defecto del crono objetivo (V21).
+catch_horizon_laps = 5
 # Intercambios mostrados y guardados en el panel.
 history_size = 50
 # Guardar el texto de las preguntas en SQLite.
 record_text = true
+
+[voice]
+# Voz de salida y entrada (Fase 8). Desactivada por defecto.
+enabled = false
+language = "es"
+# Motores por decidir (UV-1): V3 (síntesis) y V6 (reconocimiento) los fijan.
+# tts_engine = "…"
+# tts_voice = "…"
+# stt_engine = "…"
+# stt_model = "…"
+# Dispositivos de audio; omítelos para usar los del sistema.
+# output_device = "…"
+# input_device = "…"
+volume = 1.0
+rate = 1.0
+# Qué se habla: respuestas, avisos y seguimientos.
+speak_answers = true
+speak_critical = true
+speak_strategic = true
+speak_informational = false
+speak_followups = true
+# Máximo para cortar el habla ante un crítico y antigüedad máxima de un mensaje.
+interrupt_ms = 150
+max_age_s = 10.0
+# Push-to-talk: botón UDP Action (1 a 12) y colchón tras soltar.
+ptt_udp_action = 1
+ptt_tail_ms = 300
+# Duración máxima de una pregunta y umbrales de confianza del reconocimiento.
+max_utterance_s = 8.0
+min_stt_confidence = 0.5
+confirm_below = 0.8
+# Tono breve en lugar de hablar el acuse y descarte de audio sin voz.
+ack_tone = true
+# no_speech_threshold = 0.5
+# Guardar audio de las preguntas (solo para depurar).
+record_audio = false
+
+[api]
+# Servidor local del dashboard (Fase 8). Desactivado por defecto.
+enabled = false
+# Loopback por defecto; para escuchar en red, define api.token o F1_API_TOKEN.
+host = "127.0.0.1"
+port = 8765
+# Mejor definir F1_API_TOKEN en el entorno; aquí nunca se muestra ni se registra.
+# token = "…"
+# Frecuencia del estado resumido (10 a 20 Hz) y límites de clientes.
+state_hz = 10
+max_clients = 4
+client_queue = 100
