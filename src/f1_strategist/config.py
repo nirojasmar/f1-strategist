@@ -409,6 +409,7 @@ class AgentConfig(BaseModel):
     max_words: int = Field(default=30, gt=0)
     max_chars: int = Field(default=220, gt=0)
     critical_uses_llm: bool = False
+    mute_keeps_critical: bool = True
     timeout_critical_s: float = Field(default=1.5, gt=0, allow_inf_nan=False)
     timeout_strategic_s: float = Field(default=10.0, gt=0, allow_inf_nan=False)
     timeout_informational_s: float = Field(default=10.0, gt=0, allow_inf_nan=False)
@@ -446,6 +447,11 @@ _PILOT_INTENT_NAMES = frozenset(
         "gap_status",
         "damage_status",
         "weather_forecast",
+        "agent_control",
+        "last_pit_status",
+        "projected_position",
+        "track_drying",
+        "target_lap_time",
         "unknown",
     }
 )
@@ -484,6 +490,8 @@ class PilotConfig(BaseModel):
     pace_trend_stable_s: float = Field(default=0.05, ge=0, allow_inf_nan=False)
     undercut_horizon_laps: int = Field(default=3, ge=1)
     undercut_min_rival_clean_laps: int = Field(default=3, ge=1)
+    mandatory_rule_min_laps: int = Field(default=6, ge=1)
+    catch_horizon_laps: int = Field(default=5, ge=1)
     history_size: int = Field(default=50, ge=1)
     record_text: bool = True
 
@@ -499,6 +507,73 @@ class PilotConfig(BaseModel):
         return normalized
 
 
+class VoiceConfig(BaseModel):
+    """Voz de salida y entrada (Fase 8); todos los valores son provisionales."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    language: str = Field(default="es", min_length=2, max_length=16)
+    # Motores por decidir en UV-1; V3 (TTS) y V6 (STT) fijan los adaptadores.
+    tts_engine: str | None = None
+    tts_voice: str | None = None
+    stt_engine: str | None = None
+    stt_model: str | None = None
+    output_device: str | None = None
+    input_device: str | None = None
+    volume: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
+    rate: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
+    speak_answers: bool = True
+    speak_critical: bool = True
+    speak_strategic: bool = True
+    speak_informational: bool = False
+    speak_followups: bool = True
+    interrupt_ms: int = Field(default=150, gt=0)
+    max_age_s: float = Field(default=10.0, gt=0, allow_inf_nan=False)
+    ptt_udp_action: int = Field(default=1, ge=1, le=12)
+    ptt_tail_ms: int = Field(default=300, ge=0)
+    max_utterance_s: float = Field(default=8.0, gt=0, allow_inf_nan=False)
+    min_stt_confidence: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    confirm_below: float = Field(default=0.8, ge=0, le=1, allow_inf_nan=False)
+    ack_tone: bool = True
+    no_speech_threshold: float | None = Field(default=None, allow_inf_nan=False)
+    record_audio: bool = False
+
+
+class ApiConfig(BaseModel):
+    """Servidor local del dashboard (Fase 8); todos los valores son provisionales."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    # 0 = puerto efímero, útil solo para pruebas.
+    port: int = Field(default=8765, ge=0, le=65535)
+    # SecretStr oculta el token en repr y en los volcados.
+    token: SecretStr | None = None
+    state_hz: int = Field(default=10, ge=10, le=20)
+    max_clients: int = Field(default=4, ge=1)
+    client_queue: int = Field(default=100, ge=1)
+
+    @field_validator("host")
+    @classmethod
+    def _validate_host(cls, value: str) -> str:
+        return _check_ip(value)
+
+    @model_validator(mode="after")
+    def _require_token_off_loopback(self) -> ApiConfig:
+        if not ipaddress.ip_address(self.host).is_loopback and not self.resolved_token:
+            raise ValueError("api.token es obligatorio si api.host no es loopback")
+        return self
+
+    @property
+    def resolved_token(self) -> str | None:
+        """Token explícito o, si falta, el de ``F1_API_TOKEN``."""
+        if self.token is not None:
+            return self.token.get_secret_value() or None
+        return os.environ.get("F1_API_TOKEN") or None
+
+
 class AppConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -512,6 +587,8 @@ class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     pilot: PilotConfig = Field(default_factory=PilotConfig)
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    api: ApiConfig = Field(default_factory=ApiConfig)
 
 
 def load_config(path: Path | None) -> AppConfig:

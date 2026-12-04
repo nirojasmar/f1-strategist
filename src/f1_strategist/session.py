@@ -30,6 +30,7 @@ from .recorder import _RACE_SESSION_TYPES, SessionRecorder, serialize_config
 from .store import SessionInfo, SessionStore
 from .strategy.engine import StrategyEngine
 from .strategy.types import StrategySnapshot
+from .voice.types import VoiceSnapshot
 from .weekend_profile import WeekendProfile
 from .weekend_provider import resolve_weekend_profile
 
@@ -367,6 +368,19 @@ class CaptureSession:
     def pilot_snapshot(self) -> PilotSnapshot:
         """Intercambios recientes y aclaración pendiente."""
         return self._pilot.snapshot()
+
+    def voice_snapshot(self) -> VoiceSnapshot:
+        """Stub de V1: la voz se integra en V8."""
+        return VoiceSnapshot()
+
+    def set_voice(
+        self,
+        *,
+        mute: bool | None = None,
+        volume: float | None = None,
+        rate: float | None = None,
+    ) -> None:
+        """Stub de V1: la voz se integra en V8."""
 
     def _pilot_inputs(self) -> PilotInputs:
         return PilotInputs(

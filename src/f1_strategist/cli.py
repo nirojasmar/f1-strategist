@@ -625,6 +625,9 @@ def _build_parser() -> argparse.ArgumentParser:
     pilot_eval.add_argument("--out", type=Path, metavar="ARCHIVO", help="archivo JSON de salida")
     pilot_eval.add_argument("--json", action="store_true", help="imprime el informe en JSON")
 
+    sub.add_parser("voice", help="voz de salida y entrada")
+    sub.add_parser("serve", help="servidor de la API local y el dashboard")
+
     return parser
 
 
@@ -2847,6 +2850,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ask": _cmd_ask,
         "ask-script": _cmd_ask_script,
         "pilot": _cmd_pilot,
+        "voice": _cmd_pending_group,
+        "serve": _cmd_pending_group,
     }
     try:
         return handlers[args.command](args, console, err)

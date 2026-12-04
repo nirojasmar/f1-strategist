@@ -138,7 +138,23 @@ def test_types_are_immutable() -> None:
     with pytest.raises(TypeError):
         answer.params["driver"] = "Verstappen"  # type: ignore[index]
 
-    assert set(TOOLS) == set(Intent) - {Intent.UNKNOWN}
+    pending = {
+        Intent.AGENT_CONTROL,
+        Intent.LAST_PIT_STATUS,
+        Intent.PROJECTED_POSITION,
+        Intent.TRACK_DRYING,
+        Intent.TARGET_LAP_TIME,
+    }
+    assert set(TOOLS) == set(Intent) - {Intent.UNKNOWN} - pending
+
+
+def test_new_intent_and_answer_values_are_available() -> None:
+    assert Intent.AGENT_CONTROL.value == "agent_control"
+    assert Intent.LAST_PIT_STATUS.value == "last_pit_status"
+    assert Intent.PROJECTED_POSITION.value == "projected_position"
+    assert Intent.TRACK_DRYING.value == "track_drying"
+    assert Intent.TARGET_LAP_TIME.value == "target_lap_time"
+    assert AnswerKind.REPEAT_REQUEST.value == "repeat_request"
 
 
 def test_tool_fact_rejects_invalid_values() -> None:

@@ -39,6 +39,7 @@ from .race_state import RaceState, RaceStateSnapshot
 from .receiver import Stats, StatsSnapshot
 from .strategy.engine import StrategyEngine
 from .strategy.types import StrategySnapshot
+from .voice.types import VoiceSnapshot
 from .weekend_profile import WeekendProfile
 
 _STOP = "stop"
@@ -296,6 +297,19 @@ class PlaybackSession:
     def pilot_snapshot(self) -> PilotSnapshot:
         """Intercambios recientes y aclaración pendiente."""
         return self._pilot.snapshot()
+
+    def voice_snapshot(self) -> VoiceSnapshot:
+        """Stub de V1: la voz se integra en V8."""
+        return VoiceSnapshot()
+
+    def set_voice(
+        self,
+        *,
+        mute: bool | None = None,
+        volume: float | None = None,
+        rate: float | None = None,
+    ) -> None:
+        """Stub de V1: la voz se integra en V8."""
 
     def _build_pilot(self) -> PilotEngine:
         return PilotEngine(
