@@ -12,6 +12,7 @@ from .pilot.types import PilotAnswer, PilotSnapshot
 from .race_state import RaceStateSnapshot
 from .receiver import StatsSnapshot
 from .strategy.types import StrategySnapshot
+from .voice.types import VoiceSnapshot
 
 
 class SessionPort(Protocol):
@@ -39,3 +40,13 @@ class SessionPort(Protocol):
     def ask_pilot(self, text: str) -> PilotAnswer: ...
 
     def pilot_snapshot(self) -> PilotSnapshot: ...
+
+    def voice_snapshot(self) -> VoiceSnapshot: ...
+
+    def set_voice(
+        self,
+        *,
+        mute: bool | None = None,
+        volume: float | None = None,
+        rate: float | None = None,
+    ) -> None: ...

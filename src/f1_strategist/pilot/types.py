@@ -37,6 +37,11 @@ class Intent(StrEnum):
     GAP_STATUS = "gap_status"
     DAMAGE_STATUS = "damage_status"
     WEATHER_FORECAST = "weather_forecast"
+    AGENT_CONTROL = "agent_control"
+    LAST_PIT_STATUS = "last_pit_status"
+    PROJECTED_POSITION = "projected_position"
+    TRACK_DRYING = "track_drying"
+    TARGET_LAP_TIME = "target_lap_time"
     UNKNOWN = "unknown"
 
 
@@ -57,6 +62,7 @@ class AnswerKind(StrEnum):
     UNKNOWN = "unknown"
     UNAVAILABLE = "unavailable"
     FOLLOWUP = "followup"
+    REPEAT_REQUEST = "repeat_request"
 
 
 @dataclass(frozen=True, slots=True)

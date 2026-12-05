@@ -13,6 +13,12 @@ dependencies = [
 [project.scripts]
 f1-strategist = "f1_strategist.cli:main"
 
+[project.optional-dependencies]
+# Los motores concretos de voz se fijan en V3/V6 tras UV-1.
+voice = []
+# Servidor local del dashboard (V12).
+api = ["fastapi>=0.110", "uvicorn>=0.29"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
