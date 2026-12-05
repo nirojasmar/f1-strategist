@@ -13,6 +13,7 @@ from .tools_lastpit import last_pit_status
 from .tools_projection import projected_position
 from .tools_resources import TOOLS as RESOURCE_TOOLS
 from .tools_strategy import ask_strategy_or_simulate
+from .tools_target import target_lap_time
 from .tools_undercut import pit_undercut
 from .types import Intent, Tool
 
@@ -29,6 +30,7 @@ TOOLS: Mapping[Intent, Tool] = MappingProxyType(
         Intent.LAST_PIT_STATUS: last_pit_status,
         Intent.PROJECTED_POSITION: projected_position,
         Intent.TRACK_DRYING: track_drying,
+        Intent.TARGET_LAP_TIME: target_lap_time,
     }
 )
 

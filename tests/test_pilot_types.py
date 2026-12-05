@@ -138,10 +138,7 @@ def test_types_are_immutable() -> None:
     with pytest.raises(TypeError):
         answer.params["driver"] = "Verstappen"  # type: ignore[index]
 
-    pending = {
-        Intent.TARGET_LAP_TIME,
-    }
-    assert set(TOOLS) == set(Intent) - {Intent.UNKNOWN} - pending
+    assert set(TOOLS) == set(Intent) - {Intent.UNKNOWN}
 
 
 def test_new_intent_and_answer_values_are_available() -> None:

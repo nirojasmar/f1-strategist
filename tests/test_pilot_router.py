@@ -208,12 +208,7 @@ def test_invalid_catalog_is_rejected(data: dict[str, object]) -> None:
 
 def test_catalog_loads_all_intents() -> None:
     catalog = load_catalog("es")
-    pending = {
-        Intent.TARGET_LAP_TIME,
-    }
-    assert {pattern.intent for pattern in catalog.intents} == set(Intent) - {
-        Intent.UNKNOWN
-    } - pending
+    assert {pattern.intent for pattern in catalog.intents} == set(Intent) - {Intent.UNKNOWN}
 
 
 @pytest.mark.parametrize("language", ["en", "", "../es"])
