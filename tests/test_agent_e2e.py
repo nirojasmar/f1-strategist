@@ -326,7 +326,7 @@ def test_muted_gate_suppresses_alerts_and_calls() -> None:
         EventsConfig(),
         gate=_gate(muted=True),
         evaluation_min_interval_s=0.001,
-        rules=[_LapRule("test.lap", EventPriority.CRITICAL)],
+        rules=[_LapRule("test.lap", EventPriority.STRATEGIC)],
     )
 
     for lap in range(1, 4):

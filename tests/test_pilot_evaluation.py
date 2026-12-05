@@ -281,6 +281,20 @@ def _fake_router(
         "combustible le queda a sterling" in norm or "danos tiene el coche de verano" in norm
     ):
         intent, confidence = Intent.UNKNOWN, 0.2
+    elif norm in {
+        "dejame manejar",
+        "silencio",
+        "calla",
+        "callate",
+        "puedes hablar",
+        "ya puedes hablar",
+        "habla",
+        "hablame",
+        "activa el ingeniero",
+        "repite",
+        "dilo otra vez",
+    }:
+        intent, confidence = Intent.AGENT_CONTROL, 0.95
     elif "undercut" in norm:
         intent, confidence = Intent.PIT_UNDERCUT, 0.95
     elif any(
@@ -436,7 +450,6 @@ def test_pilot_questions_dataset_meets_minimum_counts_and_covers_all_intents() -
     assert len(dataset.dialogue_sequences) >= 10
 
     pending = {
-        Intent.AGENT_CONTROL,
         Intent.LAST_PIT_STATUS,
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,

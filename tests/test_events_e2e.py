@@ -283,7 +283,7 @@ def test_signal_burst_emits_critical_and_reports_deferred_signals() -> None:
     assert sum(alert.interrupt for alert in engine.snapshot().alerts) == 1
 
 
-def test_muted_and_interruption_level_suppress_as_configured() -> None:
+def test_muted_keeps_critical_and_interruption_level_suppresses_as_configured() -> None:
     rules: tuple[EventRule, ...] = (
         _LapRule("strategy_update", EventPriority.STRATEGIC, frozenset({2})),
         _LapRule("safety_car_deployed", EventPriority.CRITICAL, frozenset({2})),
@@ -295,10 +295,11 @@ def test_muted_and_interruption_level_suppress_as_configured() -> None:
         rules=rules,
     )
     muted_evaluations = _evaluate(muted, range(2, 3))
-    assert muted.snapshot().alerts == (), _report(muted_evaluations)
+    assert len(muted.snapshot().alerts) == 1, _report(muted_evaluations)
     assert len(muted_evaluations[0].signals) == 2
     assert {decision.reason for decision in muted_evaluations[0].decisions} == {
-        GateReason.MUTED.value
+        GateReason.MUTED.value,
+        GateReason.EMITTED.value,
     }
 
     critical_only = EventEngine(

@@ -16,6 +16,10 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
 from ..config import MetricsConfig, PilotConfig, StrategyConfig
+from ..console_messages import (
+    PILOT_AGENT_REPEAT_EMPTY_TEXT,
+    PILOT_REPEAT_REQUEST_TEXT,
+)
 from ..events.types import EventsSnapshot
 from ..metrics.engine import MetricsSnapshot
 from ..metrics.history import LapHistorySnapshot
@@ -24,6 +28,8 @@ from ..race_state import PacketFreshness, RaceStateSnapshot
 from ..strategy.types import StrategySnapshot
 from ..weekend_profile import WeekendProfile
 from . import TOOLS
+from .noise import looks_like_noise
+from .tools_control import ControlAction, ControlPort
 from .types import (
     AnswerKind,
     Clarification,
@@ -104,6 +110,7 @@ class PilotEngine:
         followup: FollowupFn | None = None,
         note_interaction: Callable[[float], None] | None = None,
         publish: Callable[[PilotAnswer], None] | None = None,
+        control: ControlPort | None = None,
         clock: Callable[[], float] = time.monotonic,
         metrics_config: MetricsConfig | None = None,
         strategy_config: StrategyConfig | None = None,
@@ -126,6 +133,7 @@ class PilotEngine:
         self._followup = followup
         self._note_interaction = note_interaction
         self._publish = publish
+        self._control = control
         self._clock = clock
         self._metrics_config = metrics_config
         self._strategy_config = strategy_config
@@ -159,6 +167,26 @@ class PilotEngine:
                 # La respuesta no depende del Gate: un fallo solo se registra.
                 _LOGGER.exception("pilot_gate_failed")
         inputs = self._snapshots()
+        if looks_like_noise(text):
+            # La entrada dudosa no llega al enrutador ni ejecuta ninguna acción.
+            routed = RoutedQuery(
+                query=query,
+                intent=Intent.UNKNOWN,
+                confidence=0.0,
+                entities=(),
+                clarification=None,
+                normalized_text="",
+            )
+            answer = PilotAnswer(
+                query_id=query.query_id,
+                intent=Intent.UNKNOWN,
+                kind=AnswerKind.REPEAT_REQUEST,
+                text=PILOT_REPEAT_REQUEST_TEXT,
+                message_key="pilot.repeat_request",
+            )
+            answer = replace(answer, latency_s=max(0.0, self._clock() - started))
+            self._remember(query, answer, routed, now)
+            return answer
         routed = self._route_query(query, inputs)
         answer = self._build_answer(routed, inputs, now)
         followup_pending = self._wants_followup(routed, answer)
@@ -253,7 +281,8 @@ class PilotEngine:
         if routed.clarification is not None or routed.intent is Intent.UNKNOWN:
             return self._compose(routed, None, language=routed.query.language, cfg=self._config)
         freshness = _lap_data_freshness(inputs.state)
-        if freshness is None or freshness.updated_at_monotonic is None:
+        requires_freshness = routed.intent is not Intent.AGENT_CONTROL
+        if requires_freshness and (freshness is None or freshness.updated_at_monotonic is None):
             return self._compose(routed, None, language=routed.query.language, cfg=self._config)
         tool = self._tools.get(routed.intent)
         if tool is None:
@@ -276,12 +305,48 @@ class PilotEngine:
         except Exception:
             _LOGGER.exception("pilot_tool_failed intent=%s", routed.intent.value)
             return self._unavailable(routed)
-        if freshness.is_stale(now):
+        if freshness is not None and freshness.is_stale(now):
             quality = (
                 Quality.STALE if result.quality in (Quality.OK, Quality.LOW) else result.quality
             )
             result = replace(result, stale=True, quality=quality)
-        return self._compose(routed, result, language=routed.query.language, cfg=self._config)
+        answer = self._compose(routed, result, language=routed.query.language, cfg=self._config)
+        if routed.intent is Intent.AGENT_CONTROL:
+            return self._apply_control(result, answer)
+        return answer
+
+    def _apply_control(self, result: ToolResult, answer: PilotAnswer) -> PilotAnswer:
+        value = next((fact.value for fact in result.facts if fact.name == "action"), None)
+        if not isinstance(value, str):
+            return answer
+        action = ControlAction(value)
+        if action is ControlAction.REPEAT:
+            last: str | None = None
+            if self._control is not None:
+                try:
+                    self._control.repeat_last()
+                    last = self._control.last_message()
+                except Exception:
+                    _LOGGER.exception("pilot_control_failed action=repeat")
+            if last:
+                return replace(
+                    answer,
+                    kind=AnswerKind.ANSWER,
+                    text=last,
+                    message_key="pilot.answer.agent_control.repeat",
+                )
+            return replace(
+                answer,
+                kind=AnswerKind.UNAVAILABLE,
+                text=PILOT_AGENT_REPEAT_EMPTY_TEXT,
+                message_key="pilot.answer.agent_control.repeat_no_message",
+            )
+        if self._control is not None:
+            try:
+                self._control.set_muted(action is ControlAction.MUTE)
+            except Exception:
+                _LOGGER.exception("pilot_control_failed action=%s", action.value)
+        return answer
 
     def _unavailable(self, routed: RoutedQuery) -> PilotAnswer:
         return PilotAnswer(

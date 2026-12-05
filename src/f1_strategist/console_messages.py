@@ -76,6 +76,11 @@ PILOT_INPUT_ERROR = "No se pudo enviar la pregunta."
 PILOT_INPUT_BUSY = "Hay una pregunta en curso; espera a la respuesta."
 
 PILOT_MISSING_TEMPLATE = "No tengo una respuesta preparada para eso."
+PILOT_REPEAT_REQUEST_TEXT = "Repite por favor"
+PILOT_AGENT_MUTED_TEXT = "De acuerdo, me callo."
+PILOT_AGENT_UNMUTED_TEXT = "Vuelvo a estar activo."
+PILOT_AGENT_REPEAT_TEXT = "Repito el último mensaje."
+PILOT_AGENT_REPEAT_EMPTY_TEXT = "No tengo ningún mensaje previo que repetir."
 PILOT_UNKNOWN_TEXT = (
     "No he entendido la pregunta. Puedes preguntarme por combustible, "
     "neumáticos, rivales o estrategia."
@@ -114,6 +119,7 @@ _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
         Intent.ASK_STRATEGY: ("Estrategia", "estrategia"),
         Intent.PACE_DIAGNOSIS: ("Ritmo", "ritmo"),
         Intent.PIT_UNDERCUT: ("Undercut", "undercut"),
+        Intent.AGENT_CONTROL: ("Control del ingeniero", "el control del ingeniero"),
     }
 )
 
@@ -137,6 +143,11 @@ def _build_pilot_templates() -> dict[str, str]:
         "pilot.unsupported.defensive_undercut": PILOT_UNSUPPORTED_DEFENSIVE_UNDERCUT_TEXT,
         "pilot.unsupported.rival_gap": PILOT_UNSUPPORTED_RIVAL_GAP_TEXT,
         "pilot.missing_template": PILOT_MISSING_TEMPLATE,
+        "pilot.repeat_request": PILOT_REPEAT_REQUEST_TEXT,
+        "pilot.answer.agent_control.mute": PILOT_AGENT_MUTED_TEXT,
+        "pilot.answer.agent_control.unmute": PILOT_AGENT_UNMUTED_TEXT,
+        "pilot.answer.agent_control.repeat": PILOT_AGENT_REPEAT_TEXT,
+        "pilot.answer.agent_control.repeat_no_message": PILOT_AGENT_REPEAT_EMPTY_TEXT,
     }
     for intent, (lead, topic) in _PILOT_INTENT_LEADS.items():
         prefix = f"pilot.answer.{intent.value}"
@@ -286,6 +297,7 @@ _PILOT_KIND_LABELS = {
     "unknown": "Desconocido",
     "unavailable": "No disponible",
     "followup": "Seguimiento",
+    "repeat_request": "Repetición",
 }
 _PILOT_MESSAGE_TEXTS = {
     "pilot_ack": PILOT_ACK_TEXT,
