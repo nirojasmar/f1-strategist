@@ -68,7 +68,9 @@ from f1_strategist.store import (
     StoredGateDecision,
     StoredLLMCall,
     StoredPilotQuery,
+    StoredSpeechEvent,
     StoredStrategyEvaluation,
+    StoredVoiceUtterance,
     TyreInventorySnapshot,
 )
 from f1_strategist.strategy.engine import StrategyEngine
@@ -107,6 +109,8 @@ class _FakeStore:
         self.llm_calls: list[tuple[int, StoredLLMCall]] = []
         self.agent_messages: list[tuple[int, StoredAgentMessage]] = []
         self.pilot_queries: list[tuple[int, StoredPilotQuery]] = []
+        self.voice_utterances: list[tuple[int, StoredVoiceUtterance]] = []
+        self.speech_events: list[tuple[int, StoredSpeechEvent]] = []
         self._next_id = 1
 
     @contextmanager
@@ -194,6 +198,14 @@ class _FakeStore:
 
     def add_pilot_queries(self, session_id: int, queries: Iterable[StoredPilotQuery]) -> None:
         self.pilot_queries.extend((session_id, item) for item in queries)
+
+    def add_voice_utterances(
+        self, session_id: int, utterances: Iterable[StoredVoiceUtterance]
+    ) -> None:
+        self.voice_utterances.extend((session_id, item) for item in utterances)
+
+    def add_speech_events(self, session_id: int, events: Iterable[StoredSpeechEvent]) -> None:
+        self.speech_events.extend((session_id, item) for item in events)
 
 
 class _BlockingStore(_FakeStore):

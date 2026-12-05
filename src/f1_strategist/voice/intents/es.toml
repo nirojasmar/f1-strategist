@@ -1,0 +1,35 @@
+# Comandos de audio y confirmaciones de voz en español (Fase 8, V8).
+# Las frases se normalizan (minúsculas, sin acentos) al cargarlas.
+
+[commands]
+"mas despacio" = "slower"
+"un poco mas despacio" = "slower"
+"baja el ritmo" = "slower"
+"mas rapido" = "faster"
+"un poco mas rapido" = "faster"
+"sube el ritmo" = "faster"
+"volumen arriba" = "volume_up"
+"sube el volumen" = "volume_up"
+"mas volumen" = "volume_up"
+"volumen abajo" = "volume_down"
+"baja el volumen" = "volume_down"
+"menos volumen" = "volume_down"
+
+[confirmation]
+yes = [
+    "si",
+    "si correcto",
+    "correcto",
+    "afirmativo",
+    "exacto",
+    "eso es",
+]
+no = [
+    "no",
+    "no, incorrecto",
+    "no correcto",
+    "incorrecto",
+    "negativo",
+    "nada",
+    "cancela",
+]

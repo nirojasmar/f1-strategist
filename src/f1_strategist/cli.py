@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib
 import io
 import json
 import os
 import signal
 import sqlite3
 import sys
+import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -29,7 +31,15 @@ from .agent.evaluation import cases_from_calls, load_cases, replay_client, run_e
 from .agent.llm_client import OpenAICompatibleClient
 from .agent.types import CallOutcome, MessageSource
 from .capture import CaptureError
-from .config import AppConfig, ConfigError, LLMConfig, MetricsConfig, apply_overrides, load_config
+from .config import (
+    AppConfig,
+    ConfigError,
+    LLMConfig,
+    MetricsConfig,
+    VoiceConfig,
+    apply_overrides,
+    load_config,
+)
 from .console import _PilotConsole, _read_key_batch, format_bytes, render, run_console
 from .console_messages import (
     AGENT_EMPTY_MESSAGES,
@@ -111,6 +121,9 @@ from .strategy.review import review_strategy_evaluations
 from .strategy.types import StrategyEvaluation
 from .summary import summarize
 from .trim import trim_capture
+from .voice.bench import run_benchmark as run_voice_benchmark
+from .voice.bench import run_check as run_voice_check
+from .voice.evaluation import run_voice_evaluation, voice_evaluation_json
 from .weekend_profile import WeekendProfile
 from .weekend_provider import profiles_for_capture, resolve_weekend_profile
 
@@ -625,8 +638,53 @@ def _build_parser() -> argparse.ArgumentParser:
     pilot_eval.add_argument("--out", type=Path, metavar="ARCHIVO", help="archivo JSON de salida")
     pilot_eval.add_argument("--json", action="store_true", help="imprime el informe en JSON")
 
-    sub.add_parser("voice", help="voz de salida y entrada")
-    sub.add_parser("serve", help="servidor de la API local y el dashboard")
+    voice = sub.add_parser("voice", help="voz de salida y entrada")
+    voice_sub = voice.add_subparsers(dest="voice_command", required=True)
+    voice_check = voice_sub.add_parser("check", help="comprueba dispositivos y motores de voz")
+    voice_check.add_argument("--fake", action="store_true", help="usa dobles, sin audio ni modelos")
+    voice_check.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    voice_bench = voice_sub.add_parser("bench", help="mide latencia de TTS y STT")
+    voice_bench.add_argument("--runs", type=_positive_int, default=5, metavar="N")
+    voice_bench.add_argument("--note", help="etiqueta para las condiciones de la medición")
+    voice_bench.add_argument("--json", type=Path, metavar="ARCHIVO")
+    voice_bench.add_argument("--fake", action="store_true", help="usa dobles, sin audio ni modelos")
+    voice_bench.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    voice_eval = voice_sub.add_parser(
+        "eval",
+        help="evalúa el reconocimiento sobre las muestras UP-1",
+    )
+    voice_eval.add_argument(
+        "--dataset",
+        type=Path,
+        metavar="DIR",
+        help="directorio con manifest.json de transcripciones o audios sintéticos",
+    )
+    voice_eval.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    voice_eval.add_argument(
+        "--json",
+        type=Path,
+        metavar="ARCHIVO",
+        help="archivo JSON de salida del informe",
+    )
+    serve = sub.add_parser("serve", help="servidor de la API local y el dashboard")
+    serve.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    serve.add_argument("--listen-address", help="IP donde escuchar la telemetría UDP")
+    serve.add_argument("--port", type=int, help="puerto UDP (por defecto 20777)")
+    serve.add_argument(
+        "--allow-source",
+        action="append",
+        dest="allow_sources",
+        metavar="IP",
+        help="aceptar solo paquetes de esta IP (repetible)",
+    )
+    serve.add_argument("--no-capture", action="store_true", help="no grabar la sesión")
+    serve.add_argument("--capture-dir", type=Path, help="directorio de capturas")
+    serve.add_argument(
+        "--static-dir",
+        type=Path,
+        help="dashboard compilado (por defecto, web/dist)",
+    )
+    serve.add_argument("--headless", action="store_true", help="sin consola interactiva")
 
     return parser
 
@@ -664,6 +722,68 @@ def _cmd_run(args: argparse.Namespace, console: Console, err: Console) -> int:
     try:
         run_console(cfg, session, console, input_enabled=False if args.no_input else None)
     finally:
+        session.stop()
+    snap = session.snapshot()
+    console.print(f"Recibidos {snap.received} paquetes.")
+    if session.capture_path is not None:
+        console.print(f"Captura guardada en {session.capture_path}")
+    if session.receiver_error:
+        err.print(f"[red]Error:[/] {session.receiver_error}")
+        return 1
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace, console: Console, err: Console) -> int:
+    _install_signal_handlers()
+    cfg = apply_overrides(
+        load_config(args.config),
+        listen_address=args.listen_address,
+        listen_port=args.port,
+        allowed_sources=args.allow_sources,
+        capture_enabled=False if args.no_capture else None,
+        capture_directory=args.capture_dir,
+    )
+    from .api.server import create_app
+
+    session = CaptureSession(cfg)
+    try:
+        session.start()
+    except ReceiverError as exc:
+        err.print(f"[red]Error:[/] {exc}")
+        return 2
+    static_dir = args.static_dir or Path(__file__).resolve().parents[2] / "web" / "dist"
+    try:
+        app = create_app(session, cfg.api, static_dir=static_dir)
+        uvicorn = importlib.import_module("uvicorn")
+    except (RuntimeError, ImportError) as exc:
+        session.stop()
+        err.print(f"[red]Error:[/] {exc}")
+        return 2
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=cfg.api.host, port=cfg.api.port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, name="api-server", daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started or not thread.is_alive():
+            break
+        time.sleep(0.01)
+    if not server.started:
+        session.stop()
+        err.print("[red]Error:[/] no se pudo iniciar el servidor de la API")
+        return 2
+    console.print(f"API en http://{cfg.api.host}:{cfg.api.port}")
+    try:
+        if args.headless:
+            while session.receiver_error is None:
+                time.sleep(0.1)
+        else:
+            run_console(cfg, session, console)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
         session.stop()
     snap = session.snapshot()
     console.print(f"Recibidos {snap.received} paquetes.")
@@ -2825,6 +2945,84 @@ def _cmd_pilot(args: argparse.Namespace, console: Console, err: Console) -> int:
     return 0
 
 
+def _cmd_voice(args: argparse.Namespace, console: Console, err: Console) -> int:
+    if args.voice_command is None:
+        return _cmd_pending_group(args, console, err)
+    if args.voice_command in ("check", "bench"):
+        json_path: Path | None = getattr(args, "json", None)
+        if json_path is not None and args.config is not None and _same_file(json_path, args.config):
+            raise ValueError("El informe no puede sobrescribir la configuración.")
+        config: VoiceConfig = load_config(args.config).voice
+        if args.voice_command == "check":
+            report = run_voice_check(config, fake=args.fake)
+            console.print(report_json(report), markup=False, end="")
+            return 0 if report["ok"] else 1
+
+        report = run_voice_benchmark(config, runs=args.runs, note=args.note, fake=args.fake)
+        output = report_json(report)
+        if json_path is not None:
+            with json_path.open("w", encoding="utf-8", newline="") as handle:
+                handle.write(output)
+        console.print(output, markup=False, end="")
+        return 0
+    if args.voice_command != "eval":
+        return 0
+    cfg = load_config(args.config)
+    out_path: Path | None = args.json
+    dataset_dir: Path | None = args.dataset
+    if out_path is not None:
+        if args.config is not None and _same_file(out_path, args.config):
+            raise ValueError("El informe no puede sobrescribir la configuración.")
+        if dataset_dir is not None and out_path.resolve().is_relative_to(dataset_dir.resolve()):
+            raise ValueError("El informe no puede escribirse dentro del conjunto de evaluación.")
+
+    dataset = load_pilot_dataset(DEFAULT_PILOT_DATASET)
+    report = run_voice_evaluation(dataset, dataset_dir=dataset_dir, config=cfg.voice)
+    output = voice_evaluation_json(report)
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(output)
+
+    metrics = report["metrics"]
+    table = Table(title="Evaluación de reconocimiento de voz", expand=False)
+    table.add_column("Métrica")
+    table.add_column("Valor", justify="right")
+    for label, key in (
+        ("Error de palabras (WER)", "word_error_rate"),
+        ("Exactitud de intención", "intent_accuracy"),
+        ("Exactitud de entidad", "entity_accuracy"),
+        ("Tasa de confirmaciones", "confirmation_rate"),
+        ("Tasa de pedir repetir", "repeat_request_rate"),
+    ):
+        value = metrics.get(key)
+        table.add_row(label, "—" if value is None else f"{value:.1%}")
+    for label, key in (
+        ("Latencia STT media", "stt_latency_s"),
+        ("Latencia total media", "total_latency_s"),
+    ):
+        value = metrics.get(key)
+        table.add_row(label, "—" if value is None else f"{value:.3f} s")
+    console.print(table)
+
+    failures = report["failures"]
+    if failures:
+        fail_table = Table(title=f"Casos fallidos ({len(failures)})", expand=False)
+        for column in ("ID", "Frase esperada", "Texto reconocido", "Motivo"):
+            fail_table.add_column(column, overflow="fold")
+        for item in failures:
+            fail_table.add_row(
+                item["id"],
+                item["expected_text"],
+                item["recognized_text"] or "—",
+                item["reason"],
+            )
+        console.print(fail_table)
+    else:
+        console.print("Sin fallos en las muestras UP-1.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     console = Console()
@@ -2850,8 +3048,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ask": _cmd_ask,
         "ask-script": _cmd_ask_script,
         "pilot": _cmd_pilot,
-        "voice": _cmd_pending_group,
-        "serve": _cmd_pending_group,
+        "voice": _cmd_voice,
+        "serve": _cmd_serve,
     }
     try:
         return handlers[args.command](args, console, err)

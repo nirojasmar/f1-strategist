@@ -728,7 +728,8 @@ def test_agent_call_id_falls_back_to_alert_id() -> None:
     assert _agent_call_id(call) == "a1:llm"
 
 
-@pytest.mark.parametrize("command", ["voice", "serve"])
-def test_pending_voice_and_serve_groups(command: str, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([command]) == 2
-    assert f"El grupo «{command}»" in capsys.readouterr().err
+def test_voice_group_requires_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["voice"])
+    assert excinfo.value.code == 2
+    assert "voice" in capsys.readouterr().err

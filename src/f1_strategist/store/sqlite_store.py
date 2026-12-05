@@ -71,6 +71,7 @@ _SESSION_COLUMNS: tuple[str, ...] = (
     "gate_fingerprint",
     "agent_fingerprint",
     "pilot_fingerprint",
+    "voice_fingerprint",
 )
 
 _WEEKEND_COLUMNS: tuple[str, ...] = (
@@ -135,6 +136,7 @@ class SessionInfo:
     gate_fingerprint: str | None = None
     agent_fingerprint: str | None = None
     pilot_fingerprint: str | None = None
+    voice_fingerprint: str | None = None
 
     def __post_init__(self) -> None:
         if self.session_uid < 0 or self.session_uid > 2**64 - 1:
@@ -456,6 +458,108 @@ class StoredPilotQuery:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class VoiceUtteranceRecord:
+    """Pregunta reconocida tal como la entrega el motor de voz."""
+
+    utterance_id: str
+    confidence: float
+    duration_s: float
+    stt_s: float
+    language: str
+    text: str | None = None
+    action: str | None = None
+    query_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_utterance(
+            self.utterance_id,
+            self.confidence,
+            self.duration_s,
+            self.stt_s,
+            self.language,
+            self.text,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechEventRecord:
+    """Resultado de una petición de habla listo para registrar."""
+
+    speech_id: str
+    priority: str
+    outcome: str
+    first_audio_s: float | None = None
+    total_s: float | None = None
+    alert_id: str | None = None
+    query_id: str | None = None
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_speech_event(
+            self.speech_id,
+            self.priority,
+            self.outcome,
+            self.first_audio_s,
+            self.total_s,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StoredVoiceUtterance:
+    """Una fila de ``voice_utterances``."""
+
+    seq: int
+    t_sim_s: float
+    utterance_id: str
+    confidence: float
+    duration_s: float
+    stt_s: float
+    language: str
+    text: str | None = None
+    action: str | None = None
+    query_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.seq < 1 or not math.isfinite(self.t_sim_s):
+            raise ValueError("seq debe ser positivo y t_sim_s finito")
+        _validate_utterance(
+            self.utterance_id,
+            self.confidence,
+            self.duration_s,
+            self.stt_s,
+            self.language,
+            self.text,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StoredSpeechEvent:
+    """Una fila de ``speech_events``."""
+
+    seq: int
+    t_sim_s: float
+    speech_id: str
+    priority: str
+    outcome: str
+    first_audio_s: float | None = None
+    total_s: float | None = None
+    alert_id: str | None = None
+    query_id: str | None = None
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.seq < 1 or not math.isfinite(self.t_sim_s):
+            raise ValueError("seq debe ser positivo y t_sim_s finito")
+        _validate_speech_event(
+            self.speech_id,
+            self.priority,
+            self.outcome,
+            self.first_audio_s,
+            self.total_s,
+        )
+
+
 class SessionStore:
     """Conexión a una base de sesiones con API de escritura y lectura."""
 
@@ -562,6 +666,7 @@ class SessionStore:
             info.gate_fingerprint,
             info.agent_fingerprint,
             info.pilot_fingerprint,
+            info.voice_fingerprint,
         ]
         columns = _SESSION_COLUMNS[1:]
         weekend_index = _SESSION_COLUMNS.index("weekend_id") - 1
@@ -654,7 +759,8 @@ class SessionStore:
                 "strategy_fingerprint = COALESCE(?, strategy_fingerprint), "
                 "gate_fingerprint = COALESCE(?, gate_fingerprint), "
                 "agent_fingerprint = COALESCE(?, agent_fingerprint), "
-                "pilot_fingerprint = COALESCE(?, pilot_fingerprint) "
+                "pilot_fingerprint = COALESCE(?, pilot_fingerprint), "
+                "voice_fingerprint = COALESCE(?, voice_fingerprint) "
                 "WHERE id = ?",
                 (
                     info.game_format,
@@ -680,6 +786,7 @@ class SessionStore:
                     info.gate_fingerprint,
                     info.agent_fingerprint,
                     info.pilot_fingerprint,
+                    info.voice_fingerprint,
                     session_id,
                 ),
             )
@@ -1358,6 +1465,117 @@ class SessionStore:
                 _optional_str(row["exchange_json"]),
             )
 
+    def add_voice_utterances(
+        self, session_id: int, utterances: Iterable[StoredVoiceUtterance]
+    ) -> None:
+        """Inserta o reescribe preguntas reconocidas por su secuencia."""
+        rows = [
+            (
+                session_id,
+                item.seq,
+                item.t_sim_s,
+                item.utterance_id,
+                item.text,
+                item.confidence,
+                item.duration_s,
+                item.stt_s,
+                item.language,
+                item.action,
+                item.query_id,
+            )
+            for item in utterances
+        ]
+        if not rows:
+            return
+        with self.transaction() as connection:
+            connection.executemany(
+                "INSERT INTO voice_utterances "
+                "(session_id, seq, t_sim_s, utterance_id, text, confidence, duration_s, "
+                "stt_s, language, action, query_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(session_id, seq) DO UPDATE SET t_sim_s=excluded.t_sim_s, "
+                "utterance_id=excluded.utterance_id, text=excluded.text, "
+                "confidence=excluded.confidence, duration_s=excluded.duration_s, "
+                "stt_s=excluded.stt_s, language=excluded.language, action=excluded.action, "
+                "query_id=excluded.query_id",
+                rows,
+            )
+
+    def iter_voice_utterances(self, session_id: int) -> Iterator[StoredVoiceUtterance]:
+        """Itera las preguntas reconocidas en orden de secuencia."""
+        cursor = self._connection.execute(
+            "SELECT seq,t_sim_s,utterance_id,text,confidence,duration_s,stt_s,language,"
+            "action,query_id FROM voice_utterances WHERE session_id=? ORDER BY seq",
+            (session_id,),
+        )
+        for row in cursor:
+            yield StoredVoiceUtterance(
+                seq=int(row["seq"]),
+                t_sim_s=float(row["t_sim_s"]),
+                utterance_id=str(row["utterance_id"]),
+                confidence=float(row["confidence"]),
+                duration_s=float(row["duration_s"]),
+                stt_s=float(row["stt_s"]),
+                language=str(row["language"]),
+                text=_optional_str(row["text"]),
+                action=_optional_str(row["action"]),
+                query_id=_optional_str(row["query_id"]),
+            )
+
+    def add_speech_events(self, session_id: int, events: Iterable[StoredSpeechEvent]) -> None:
+        """Inserta o reescribe resultados de habla por su secuencia."""
+        rows = [
+            (
+                session_id,
+                item.seq,
+                item.t_sim_s,
+                item.speech_id,
+                item.priority,
+                item.outcome,
+                item.first_audio_s,
+                item.total_s,
+                item.alert_id,
+                item.query_id,
+                item.error,
+            )
+            for item in events
+        ]
+        if not rows:
+            return
+        with self.transaction() as connection:
+            connection.executemany(
+                "INSERT INTO speech_events "
+                "(session_id, seq, t_sim_s, speech_id, priority, outcome, first_audio_s, "
+                "total_s, alert_id, query_id, error) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(session_id, seq) DO UPDATE SET t_sim_s=excluded.t_sim_s, "
+                "speech_id=excluded.speech_id, priority=excluded.priority, "
+                "outcome=excluded.outcome, first_audio_s=excluded.first_audio_s, "
+                "total_s=excluded.total_s, alert_id=excluded.alert_id, "
+                "query_id=excluded.query_id, error=excluded.error",
+                rows,
+            )
+
+    def iter_speech_events(self, session_id: int) -> Iterator[StoredSpeechEvent]:
+        """Itera los resultados de habla en orden de secuencia."""
+        cursor = self._connection.execute(
+            "SELECT seq,t_sim_s,speech_id,priority,outcome,first_audio_s,total_s,"
+            "alert_id,query_id,error FROM speech_events WHERE session_id=? ORDER BY seq",
+            (session_id,),
+        )
+        for row in cursor:
+            yield StoredSpeechEvent(
+                seq=int(row["seq"]),
+                t_sim_s=float(row["t_sim_s"]),
+                speech_id=str(row["speech_id"]),
+                priority=str(row["priority"]),
+                outcome=str(row["outcome"]),
+                first_audio_s=_optional_float(row["first_audio_s"]),
+                total_s=_optional_float(row["total_s"]),
+                alert_id=_optional_str(row["alert_id"]),
+                query_id=_optional_str(row["query_id"]),
+                error=_optional_str(row["error"]),
+            )
+
     # ------------------------------------------------------------------
     # Fines de semana
     # ------------------------------------------------------------------
@@ -1810,6 +2028,7 @@ def _session_from_row(row: sqlite3.Row) -> SessionInfo:
         gate_fingerprint=(_optional_str(row_values.get("gate_fingerprint"))),
         agent_fingerprint=_optional_str(row_values.get("agent_fingerprint")),
         pilot_fingerprint=_optional_str(row_values.get("pilot_fingerprint")),
+        voice_fingerprint=_optional_str(row_values.get("voice_fingerprint")),
     )
 
 
@@ -1881,6 +2100,58 @@ def _bool_or_none(value: bool | None) -> int | None:
 def _bool_from_column(value: Any) -> bool | None:
     """Interpreta una columna entera como booleano, conservando NULL."""
     return None if value is None else bool(value)
+
+
+def _validate_utterance(
+    utterance_id: str,
+    confidence: float,
+    duration_s: float,
+    stt_s: float,
+    language: str,
+    text: str | None,
+) -> None:
+    if not utterance_id or not language:
+        raise ValueError("utterance_id y language no pueden estar vacíos")
+    if text is not None and not isinstance(text, str):
+        raise ValueError("text debe ser texto o None")
+    for name, value in (
+        ("confidence", confidence),
+        ("duration_s", duration_s),
+        ("stt_s", stt_s),
+    ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{name} debe ser un número finito")
+        if not math.isfinite(value):
+            raise ValueError(f"{name} debe ser un número finito")
+    if not 0.0 <= confidence <= 1.0:
+        raise ValueError("confidence debe estar entre 0 y 1")
+    if duration_s < 0 or stt_s < 0:
+        raise ValueError("duration_s y stt_s no pueden ser negativos")
+
+
+def _validate_speech_event(
+    speech_id: str,
+    priority: str,
+    outcome: str,
+    first_audio_s: float | None,
+    total_s: float | None,
+) -> None:
+    for name, value in (
+        ("speech_id", speech_id),
+        ("priority", priority),
+        ("outcome", outcome),
+    ):
+        if not value:
+            raise ValueError(f"{name} no puede estar vacío")
+    for name, value in (("first_audio_s", first_audio_s), ("total_s", total_s)):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{name} debe ser un número finito")
+        if not math.isfinite(value):
+            raise ValueError(f"{name} debe ser un número finito")
+        if value < 0:
+            raise ValueError(f"{name} no puede ser negativo")
 
 
 def _optional_int(value: Any) -> int | None:

@@ -1,0 +1,2317 @@
+{
+  "$defs": {
+    "ActiveEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "event_id": {
+          "title": "Event Id",
+          "type": "string"
+        },
+        "facts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FactEntry"
+          },
+          "title": "Facts",
+          "type": "array"
+        },
+        "lap": {
+          "default": 0,
+          "title": "Lap",
+          "type": "integer"
+        },
+        "material_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material Key"
+        },
+        "message_key": {
+          "title": "Message Key",
+          "type": "string"
+        },
+        "observed_at": {
+          "default": 0.0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string"
+        },
+        "priority": {
+          "title": "Priority",
+          "type": "string"
+        },
+        "rule": {
+          "title": "Rule",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "event_id",
+        "phase",
+        "priority",
+        "category",
+        "message_key"
+      ],
+      "title": "ActiveEvent",
+      "type": "object"
+    },
+    "AgentMessageEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/$defs/RadioMessage"
+        },
+        "type": {
+          "const": "agent_message",
+          "default": "agent_message",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "AgentMessageEnvelope",
+      "type": "object"
+    },
+    "AnswerState": {
+      "additionalProperties": false,
+      "properties": {
+        "facts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FactEntry"
+          },
+          "title": "Facts",
+          "type": "array"
+        },
+        "followup_pending": {
+          "default": false,
+          "title": "Followup Pending",
+          "type": "boolean"
+        },
+        "intent": {
+          "default": "unknown",
+          "title": "Intent",
+          "type": "string"
+        },
+        "kind": {
+          "default": "unknown",
+          "title": "Kind",
+          "type": "string"
+        },
+        "latency_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency S"
+        },
+        "message_key": {
+          "default": "",
+          "title": "Message Key",
+          "type": "string"
+        },
+        "missing": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing",
+          "type": "array"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quality"
+        },
+        "query_id": {
+          "default": "",
+          "title": "Query Id",
+          "type": "string"
+        },
+        "stale": {
+          "default": false,
+          "title": "Stale",
+          "type": "boolean"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "title": "AnswerState",
+      "type": "object"
+    },
+    "AskCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "type": {
+          "const": "ask",
+          "default": "ask",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "AskCommand",
+      "type": "object"
+    },
+    "ClarificationState": {
+      "additionalProperties": false,
+      "properties": {
+        "expires_at": {
+          "default": 0.0,
+          "title": "Expires At",
+          "type": "number"
+        },
+        "message_key": {
+          "default": "",
+          "title": "Message Key",
+          "type": "string"
+        },
+        "options": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DriverOption"
+          },
+          "title": "Options",
+          "type": "array"
+        }
+      },
+      "title": "ClarificationState",
+      "type": "object"
+    },
+    "Command": {
+      "discriminator": {
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AskCommand"
+        },
+        {
+          "$ref": "#/$defs/MuteCommand"
+        },
+        {
+          "$ref": "#/$defs/UnmuteCommand"
+        },
+        {
+          "$ref": "#/$defs/SpeakAckCommand"
+        },
+        {
+          "$ref": "#/$defs/SetVoiceCommand"
+        }
+      ]
+    },
+    "ConnectionState": {
+      "additionalProperties": false,
+      "properties": {
+        "bound_port": {
+          "default": 0,
+          "title": "Bound Port",
+          "type": "integer"
+        },
+        "bytes_received": {
+          "default": 0,
+          "title": "Bytes Received",
+          "type": "integer"
+        },
+        "capture_bytes": {
+          "default": 0,
+          "title": "Capture Bytes",
+          "type": "integer"
+        },
+        "capture_packets": {
+          "default": 0,
+          "title": "Capture Packets",
+          "type": "integer"
+        },
+        "capture_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capture Path"
+        },
+        "consumer_errors": {
+          "default": 0,
+          "title": "Consumer Errors",
+          "type": "integer"
+        },
+        "dropped_queue_full": {
+          "default": 0,
+          "title": "Dropped Queue Full",
+          "type": "integer"
+        },
+        "invalid": {
+          "default": 0,
+          "title": "Invalid",
+          "type": "integer"
+        },
+        "received": {
+          "default": 0,
+          "title": "Received",
+          "type": "integer"
+        },
+        "receiver_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Receiver Error"
+        },
+        "rejected_source": {
+          "default": 0,
+          "title": "Rejected Source",
+          "type": "integer"
+        },
+        "rejected_sources": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Rejected Sources",
+          "type": "object"
+        },
+        "sources": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Sources",
+          "type": "object"
+        }
+      },
+      "title": "ConnectionState",
+      "type": "object"
+    },
+    "Delta": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RadioMessage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActiveEvent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pilot_answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnswerState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "seq": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Snapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "Delta",
+      "type": "object"
+    },
+    "DriverOption": {
+      "additionalProperties": false,
+      "properties": {
+        "car_index": {
+          "title": "Car Index",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        },
+        "race_number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Race Number"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Team"
+        }
+      },
+      "required": [
+        "car_index"
+      ],
+      "title": "DriverOption",
+      "type": "object"
+    },
+    "ErrorDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "message_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message Key"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "ErrorDetail",
+      "type": "object"
+    },
+    "ErrorEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/ErrorDetail"
+        },
+        "type": {
+          "const": "error",
+          "default": "error",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "ErrorEnvelope",
+      "type": "object"
+    },
+    "EventEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/ActiveEvent"
+        },
+        "type": {
+          "const": "event",
+          "default": "event",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "title": "EventEnvelope",
+      "type": "object"
+    },
+    "EventsState": {
+      "additionalProperties": false,
+      "properties": {
+        "active_events": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ActiveEvent"
+          },
+          "title": "Active Events",
+          "type": "array"
+        },
+        "counters": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counters",
+          "type": "object"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "muted": {
+          "default": false,
+          "title": "Muted",
+          "type": "boolean"
+        },
+        "reset_seq": {
+          "default": 0,
+          "title": "Reset Seq",
+          "type": "integer"
+        }
+      },
+      "title": "EventsState",
+      "type": "object"
+    },
+    "FactEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "FactEntry",
+      "type": "object"
+    },
+    "KeyMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "computed_at_monotonic": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Computed At Monotonic"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MetricEntry"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "session_uid": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Uid"
+        }
+      },
+      "title": "KeyMetrics",
+      "type": "object"
+    },
+    "LlmState": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked At"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "latency_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency S"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "status": {
+          "default": "disabled",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "title": "LlmState",
+      "type": "object"
+    },
+    "MetricEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "computed_at_monotonic": {
+          "default": 0.0,
+          "title": "Computed At Monotonic",
+          "type": "number"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "quality": {
+          "default": "unavailable",
+          "title": "Quality",
+          "type": "string"
+        },
+        "sample_count": {
+          "default": 0,
+          "title": "Sample Count",
+          "type": "integer"
+        },
+        "unit": {
+          "default": "",
+          "title": "Unit",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "window_kind": {
+          "default": "instant",
+          "title": "Window Kind",
+          "type": "string"
+        },
+        "window_size": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Size"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "MetricEntry",
+      "type": "object"
+    },
+    "MuteCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "type": {
+          "const": "mute",
+          "default": "mute",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "MuteCommand",
+      "type": "object"
+    },
+    "PilotAnswerEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/AnswerState"
+        },
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "type": {
+          "const": "pilot_answer",
+          "default": "pilot_answer",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "answer"
+      ],
+      "title": "PilotAnswerEnvelope",
+      "type": "object"
+    },
+    "PlayerCar": {
+      "additionalProperties": false,
+      "properties": {
+        "actual_tyre_compound": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actual Tyre Compound"
+        },
+        "car_index": {
+          "title": "Car Index",
+          "type": "integer"
+        },
+        "current_lap": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Lap"
+        },
+        "current_lap_invalid": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Lap Invalid"
+        },
+        "current_lap_time_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Lap Time Ms"
+        },
+        "delta_to_car_in_front_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta To Car In Front Ms"
+        },
+        "delta_to_leader_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta To Leader Ms"
+        },
+        "fuel_kg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fuel Kg"
+        },
+        "fuel_remaining_laps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fuel Remaining Laps"
+        },
+        "grid_position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grid Position"
+        },
+        "last_lap_time_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Lap Time Ms"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "penalties_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Penalties S"
+        },
+        "pit_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Status"
+        },
+        "pit_stops": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Stops"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        },
+        "sector1_time_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sector1 Time Ms"
+        },
+        "sector2_time_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sector2 Time Ms"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Team"
+        },
+        "telemetry_restricted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Telemetry Restricted"
+        },
+        "tyre_age_laps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tyre Age Laps"
+        },
+        "visual_tyre_compound": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Tyre Compound"
+        }
+      },
+      "required": [
+        "car_index"
+      ],
+      "title": "PlayerCar",
+      "type": "object"
+    },
+    "QueryState": {
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "default": "",
+          "title": "Language",
+          "type": "string"
+        },
+        "query_id": {
+          "default": "",
+          "title": "Query Id",
+          "type": "string"
+        },
+        "received_at": {
+          "default": 0.0,
+          "title": "Received At",
+          "type": "number"
+        },
+        "source": {
+          "default": "console",
+          "title": "Source",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "title": "QueryState",
+      "type": "object"
+    },
+    "QuestionExchange": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/AnswerState"
+        },
+        "query": {
+          "$ref": "#/$defs/QueryState"
+        }
+      },
+      "title": "QuestionExchange",
+      "type": "object"
+    },
+    "QuestionsState": {
+      "additionalProperties": false,
+      "properties": {
+        "counters": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counters",
+          "type": "object"
+        },
+        "pending_clarification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClarificationState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "recent": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/QuestionExchange"
+          },
+          "title": "Recent",
+          "type": "array"
+        }
+      },
+      "title": "QuestionsState",
+      "type": "object"
+    },
+    "RaceState": {
+      "additionalProperties": false,
+      "properties": {
+        "current_lap": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Lap"
+        },
+        "player": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayerCar"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "player_car_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Player Car Index"
+        },
+        "rivals": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RivalCar"
+          },
+          "title": "Rivals",
+          "type": "array"
+        }
+      },
+      "title": "RaceState",
+      "type": "object"
+    },
+    "RadioMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "alert_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alert Id"
+        },
+        "emitted_at": {
+          "default": 0.0,
+          "title": "Emitted At",
+          "type": "number"
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Event Id"
+        },
+        "interrupt": {
+          "default": false,
+          "title": "Interrupt",
+          "type": "boolean"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "language": {
+          "default": "",
+          "title": "Language",
+          "type": "string"
+        },
+        "lap": {
+          "default": 0,
+          "title": "Lap",
+          "type": "integer"
+        },
+        "latency_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency S"
+        },
+        "llm_call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llm Call Id"
+        },
+        "message_id": {
+          "title": "Message Id",
+          "type": "string"
+        },
+        "priority": {
+          "default": "informational",
+          "title": "Priority",
+          "type": "string"
+        },
+        "query_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query Id"
+        },
+        "source": {
+          "default": "template",
+          "title": "Source",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "used_facts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Used Facts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
+      "title": "RadioMessage",
+      "type": "object"
+    },
+    "RadioState": {
+      "additionalProperties": false,
+      "properties": {
+        "counters": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counters",
+          "type": "object"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "last_latency_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Latency S"
+        },
+        "messages": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RadioMessage"
+          },
+          "title": "Messages",
+          "type": "array"
+        }
+      },
+      "title": "RadioState",
+      "type": "object"
+    },
+    "RivalCar": {
+      "additionalProperties": false,
+      "properties": {
+        "car_index": {
+          "title": "Car Index",
+          "type": "integer"
+        },
+        "delta_to_leader_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta To Leader Ms"
+        },
+        "last_lap_time_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Lap Time Ms"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "pit_stops": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Stops"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Position"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Team"
+        },
+        "tyre_age_laps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tyre Age Laps"
+        },
+        "tyre_compound": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tyre Compound"
+        }
+      },
+      "required": [
+        "car_index"
+      ],
+      "title": "RivalCar",
+      "type": "object"
+    },
+    "SessionState": {
+      "additionalProperties": false,
+      "properties": {
+        "air_temperature_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Air Temperature C"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended"
+        },
+        "game_paused": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Game Paused"
+        },
+        "pit_rejoin_position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Rejoin Position"
+        },
+        "pit_speed_limit_kph": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Speed Limit Kph"
+        },
+        "pit_window_ideal_lap": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Window Ideal Lap"
+        },
+        "pit_window_latest_lap": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Window Latest Lap"
+        },
+        "red_flag_periods": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Red Flag Periods"
+        },
+        "safety_car_periods": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Safety Car Periods"
+        },
+        "safety_car_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Safety Car Status"
+        },
+        "session_time_left_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Time Left S"
+        },
+        "session_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Type"
+        },
+        "started": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started"
+        },
+        "total_laps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Laps"
+        },
+        "track": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Track"
+        },
+        "track_length_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Track Length M"
+        },
+        "track_temperature_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Track Temperature C"
+        },
+        "uid": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uid"
+        },
+        "virtual_safety_car_periods": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Virtual Safety Car Periods"
+        },
+        "weather": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weather"
+        },
+        "weekend_structure": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Weekend Structure",
+          "type": "array"
+        }
+      },
+      "title": "SessionState",
+      "type": "object"
+    },
+    "SetVoiceCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "mute": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mute"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": 0.5,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate"
+        },
+        "type": {
+          "const": "set_voice",
+          "default": "set_voice",
+          "title": "Type",
+          "type": "string"
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Volume"
+        }
+      },
+      "title": "SetVoiceCommand",
+      "type": "object"
+    },
+    "Snapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "$ref": "#/$defs/ConnectionState"
+        },
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "events": {
+          "$ref": "#/$defs/EventsState"
+        },
+        "llm": {
+          "$ref": "#/$defs/LlmState"
+        },
+        "metrics": {
+          "$ref": "#/$defs/KeyMetrics"
+        },
+        "questions": {
+          "$ref": "#/$defs/QuestionsState"
+        },
+        "race": {
+          "$ref": "#/$defs/RaceState"
+        },
+        "radio": {
+          "$ref": "#/$defs/RadioState"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionState"
+        },
+        "strategy": {
+          "$ref": "#/$defs/StrategyState"
+        },
+        "voice": {
+          "$ref": "#/$defs/VoiceState"
+        }
+      },
+      "title": "Snapshot",
+      "type": "object"
+    },
+    "SpeakAckCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "type": {
+          "const": "speak_ack",
+          "default": "speak_ack",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "SpeakAckCommand",
+      "type": "object"
+    },
+    "StrategyEvaluationState": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "default": "no_change",
+          "title": "Action",
+          "type": "string"
+        },
+        "assumptions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "baseline": {
+          "default": "",
+          "title": "Baseline",
+          "type": "string"
+        },
+        "compound": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compound"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "data_quality": {
+          "default": "unavailable",
+          "title": "Data Quality",
+          "type": "string"
+        },
+        "gain_interval_s": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gain Interval S"
+        },
+        "gain_vs_baseline_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gain Vs Baseline S"
+        },
+        "lap": {
+          "default": 0,
+          "title": "Lap",
+          "type": "integer"
+        },
+        "laps_remaining": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Laps Remaining"
+        },
+        "pit_lap": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Lap"
+        },
+        "pit_loss_quality": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Loss Quality"
+        },
+        "pit_loss_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Loss S"
+        },
+        "pit_loss_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pit Loss Source"
+        },
+        "recommendation_key": {
+          "default": "",
+          "title": "Recommendation Key",
+          "type": "string"
+        },
+        "rejoin_position_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rejoin Position Range"
+        },
+        "revision": {
+          "default": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "risks": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Risks",
+          "type": "array"
+        },
+        "session_uid": {
+          "default": "",
+          "title": "Session Uid",
+          "type": "string"
+        }
+      },
+      "title": "StrategyEvaluationState",
+      "type": "object"
+    },
+    "StrategyState": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "default": false,
+          "title": "Available",
+          "type": "boolean"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "evaluation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrategyEvaluationState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "updated_at_monotonic": {
+          "default": 0.0,
+          "title": "Updated At Monotonic",
+          "type": "number"
+        }
+      },
+      "title": "StrategyState",
+      "type": "object"
+    },
+    "StreamMessage": {
+      "discriminator": {
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AgentMessageEnvelope"
+        },
+        {
+          "$ref": "#/$defs/PilotAnswerEnvelope"
+        },
+        {
+          "$ref": "#/$defs/EventEnvelope"
+        },
+        {
+          "$ref": "#/$defs/ErrorEnvelope"
+        }
+      ]
+    },
+    "UnmuteCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_version": {
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "type": {
+          "const": "unmute",
+          "default": "unmute",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "UnmuteCommand",
+      "type": "object"
+    },
+    "UtteranceState": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "default": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "duration_s": {
+          "default": 0.0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "language": {
+          "default": "",
+          "title": "Language",
+          "type": "string"
+        },
+        "stt_s": {
+          "default": 0.0,
+          "title": "Stt S",
+          "type": "number"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "utterance_id": {
+          "default": "",
+          "title": "Utterance Id",
+          "type": "string"
+        }
+      },
+      "title": "UtteranceState",
+      "type": "object"
+    },
+    "VoiceState": {
+      "additionalProperties": false,
+      "properties": {
+        "counters": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counters",
+          "type": "object"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "last_spoken": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Spoken"
+        },
+        "last_utterance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UtteranceState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "muted": {
+          "default": false,
+          "title": "Muted",
+          "type": "boolean"
+        },
+        "queue_len": {
+          "default": 0,
+          "title": "Queue Len",
+          "type": "integer"
+        },
+        "rate": {
+          "default": 1.0,
+          "title": "Rate",
+          "type": "number"
+        },
+        "state": {
+          "default": "disabled",
+          "title": "State",
+          "type": "string"
+        },
+        "volume": {
+          "default": 1.0,
+          "title": "Volume",
+          "type": "number"
+        }
+      },
+      "title": "VoiceState",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "contract_version": "1.0.0",
+  "models": {
+    "Command": {
+      "$ref": "#/$defs/Command"
+    },
+    "Delta": {
+      "$ref": "#/$defs/Delta"
+    },
+    "Snapshot": {
+      "$ref": "#/$defs/Snapshot"
+    },
+    "StreamMessage": {
+      "$ref": "#/$defs/StreamMessage"
+    }
+  }
+}

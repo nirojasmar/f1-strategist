@@ -11,7 +11,7 @@ import sqlite3
 from dataclasses import dataclass
 
 #: Versión que entiende este código.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 MIN_READONLY_SCHEMA_VERSION = 6
 
 
@@ -426,6 +426,46 @@ _V10_STATEMENTS: tuple[str, ...] = (
 #: cuando una sesión ya ingerida recibe preguntas nuevas.
 _V11_STATEMENTS: tuple[str, ...] = ("ALTER TABLE pilot_queries ADD COLUMN exchange_json TEXT",)
 
+#: Registro de voz (Fase 8). El audio no se guarda; solo el texto reconocido
+#: según ``pilot.record_text`` y las métricas del habla.
+_V12_STATEMENTS: tuple[str, ...] = (
+    "ALTER TABLE sessions ADD COLUMN voice_fingerprint TEXT",
+    """
+    CREATE TABLE voice_utterances (
+        session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        t_sim_s REAL NOT NULL,
+        utterance_id TEXT NOT NULL,
+        text TEXT,
+        confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
+        duration_s REAL NOT NULL CHECK (duration_s >= 0),
+        stt_s REAL NOT NULL CHECK (stt_s >= 0),
+        language TEXT NOT NULL,
+        action TEXT,
+        query_id TEXT,
+        PRIMARY KEY (session_id, seq)
+    )
+    """,
+    """
+    CREATE TABLE speech_events (
+        session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        t_sim_s REAL NOT NULL,
+        speech_id TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        first_audio_s REAL CHECK (first_audio_s IS NULL OR first_audio_s >= 0),
+        total_s REAL CHECK (total_s IS NULL OR total_s >= 0),
+        alert_id TEXT,
+        query_id TEXT,
+        error TEXT,
+        PRIMARY KEY (session_id, seq)
+    )
+    """,
+    "CREATE INDEX idx_voice_utterances_query ON voice_utterances(session_id, query_id)",
+    "CREATE INDEX idx_speech_events_query ON speech_events(session_id, query_id)",
+)
+
 #: Migraciones ordenadas; el índice 0 lleva el esquema a la versión 1.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, statements=_V1_STATEMENTS),
@@ -439,6 +479,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=9, statements=_V9_STATEMENTS),
     Migration(version=10, statements=_V10_STATEMENTS),
     Migration(version=11, statements=_V11_STATEMENTS),
+    Migration(version=12, statements=_V12_STATEMENTS),
 )
 
 
@@ -515,6 +556,8 @@ def check_supported_version(connection: sqlite3.Connection) -> int:
         required_tables.update({"llm_calls", "agent_messages"})
     if current >= 10:
         required_tables.add("pilot_queries")
+    if current >= 12:
+        required_tables.update({"voice_utterances", "speech_events"})
     existing_tables = {
         str(row[0])
         for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
