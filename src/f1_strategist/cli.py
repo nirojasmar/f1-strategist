@@ -113,6 +113,7 @@ from .strategy.review import review_strategy_evaluations
 from .strategy.types import StrategyEvaluation
 from .summary import summarize
 from .trim import trim_capture
+from .voice.evaluation import run_voice_evaluation, voice_evaluation_json
 from .weekend_profile import WeekendProfile
 from .weekend_provider import profiles_for_capture, resolve_weekend_profile
 
@@ -627,7 +628,25 @@ def _build_parser() -> argparse.ArgumentParser:
     pilot_eval.add_argument("--out", type=Path, metavar="ARCHIVO", help="archivo JSON de salida")
     pilot_eval.add_argument("--json", action="store_true", help="imprime el informe en JSON")
 
-    sub.add_parser("voice", help="voz de salida y entrada")
+    voice = sub.add_parser("voice", help="voz de salida y entrada")
+    voice_sub = voice.add_subparsers(dest="voice_command")
+    voice_eval = voice_sub.add_parser(
+        "eval",
+        help="evalúa el reconocimiento sobre las muestras UP-1",
+    )
+    voice_eval.add_argument(
+        "--dataset",
+        type=Path,
+        metavar="DIR",
+        help="directorio con manifest.json de transcripciones o audios sintéticos",
+    )
+    voice_eval.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    voice_eval.add_argument(
+        "--json",
+        type=Path,
+        metavar="ARCHIVO",
+        help="archivo JSON de salida del informe",
+    )
     serve = sub.add_parser("serve", help="servidor de la API local y el dashboard")
     serve.add_argument("--config", type=Path, help="archivo TOML de configuración")
     serve.add_argument("--listen-address", help="IP donde escuchar la telemetría UDP")
@@ -2907,6 +2926,67 @@ def _cmd_pilot(args: argparse.Namespace, console: Console, err: Console) -> int:
     return 0
 
 
+def _cmd_voice(args: argparse.Namespace, console: Console, err: Console) -> int:
+    if args.voice_command is None:
+        return _cmd_pending_group(args, console, err)
+    if args.voice_command != "eval":
+        return 0
+    cfg = load_config(args.config)
+    out_path: Path | None = args.json
+    dataset_dir: Path | None = args.dataset
+    if out_path is not None:
+        if args.config is not None and _same_file(out_path, args.config):
+            raise ValueError("El informe no puede sobrescribir la configuración.")
+        if dataset_dir is not None and out_path.resolve().is_relative_to(dataset_dir.resolve()):
+            raise ValueError("El informe no puede escribirse dentro del conjunto de evaluación.")
+
+    dataset = load_pilot_dataset(DEFAULT_PILOT_DATASET)
+    report = run_voice_evaluation(dataset, dataset_dir=dataset_dir, config=cfg.voice)
+    output = voice_evaluation_json(report)
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(output)
+
+    metrics = report["metrics"]
+    table = Table(title="Evaluación de reconocimiento de voz", expand=False)
+    table.add_column("Métrica")
+    table.add_column("Valor", justify="right")
+    for label, key in (
+        ("Error de palabras (WER)", "word_error_rate"),
+        ("Exactitud de intención", "intent_accuracy"),
+        ("Exactitud de entidad", "entity_accuracy"),
+        ("Tasa de confirmaciones", "confirmation_rate"),
+        ("Tasa de pedir repetir", "repeat_request_rate"),
+    ):
+        value = metrics.get(key)
+        table.add_row(label, "—" if value is None else f"{value:.1%}")
+    for label, key in (
+        ("Latencia STT media", "stt_latency_s"),
+        ("Latencia total media", "total_latency_s"),
+    ):
+        value = metrics.get(key)
+        table.add_row(label, "—" if value is None else f"{value:.3f} s")
+    console.print(table)
+
+    failures = report["failures"]
+    if failures:
+        fail_table = Table(title=f"Casos fallidos ({len(failures)})", expand=False)
+        for column in ("ID", "Frase esperada", "Texto reconocido", "Motivo"):
+            fail_table.add_column(column, overflow="fold")
+        for item in failures:
+            fail_table.add_row(
+                item["id"],
+                item["expected_text"],
+                item["recognized_text"] or "—",
+                item["reason"],
+            )
+        console.print(fail_table)
+    else:
+        console.print("Sin fallos en las muestras UP-1.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     console = Console()
@@ -2932,7 +3012,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ask": _cmd_ask,
         "ask-script": _cmd_ask_script,
         "pilot": _cmd_pilot,
-        "voice": _cmd_pending_group,
+        "voice": _cmd_voice,
         "serve": _cmd_serve,
     }
     try:
