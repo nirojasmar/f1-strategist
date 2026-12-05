@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import importlib
 import io
 import json
 import os
 import signal
 import sqlite3
 import sys
+import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -626,7 +628,25 @@ def _build_parser() -> argparse.ArgumentParser:
     pilot_eval.add_argument("--json", action="store_true", help="imprime el informe en JSON")
 
     sub.add_parser("voice", help="voz de salida y entrada")
-    sub.add_parser("serve", help="servidor de la API local y el dashboard")
+    serve = sub.add_parser("serve", help="servidor de la API local y el dashboard")
+    serve.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    serve.add_argument("--listen-address", help="IP donde escuchar la telemetría UDP")
+    serve.add_argument("--port", type=int, help="puerto UDP (por defecto 20777)")
+    serve.add_argument(
+        "--allow-source",
+        action="append",
+        dest="allow_sources",
+        metavar="IP",
+        help="aceptar solo paquetes de esta IP (repetible)",
+    )
+    serve.add_argument("--no-capture", action="store_true", help="no grabar la sesión")
+    serve.add_argument("--capture-dir", type=Path, help="directorio de capturas")
+    serve.add_argument(
+        "--static-dir",
+        type=Path,
+        help="dashboard compilado (por defecto, web/dist)",
+    )
+    serve.add_argument("--headless", action="store_true", help="sin consola interactiva")
 
     return parser
 
@@ -664,6 +684,68 @@ def _cmd_run(args: argparse.Namespace, console: Console, err: Console) -> int:
     try:
         run_console(cfg, session, console, input_enabled=False if args.no_input else None)
     finally:
+        session.stop()
+    snap = session.snapshot()
+    console.print(f"Recibidos {snap.received} paquetes.")
+    if session.capture_path is not None:
+        console.print(f"Captura guardada en {session.capture_path}")
+    if session.receiver_error:
+        err.print(f"[red]Error:[/] {session.receiver_error}")
+        return 1
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace, console: Console, err: Console) -> int:
+    _install_signal_handlers()
+    cfg = apply_overrides(
+        load_config(args.config),
+        listen_address=args.listen_address,
+        listen_port=args.port,
+        allowed_sources=args.allow_sources,
+        capture_enabled=False if args.no_capture else None,
+        capture_directory=args.capture_dir,
+    )
+    from .api.server import create_app
+
+    session = CaptureSession(cfg)
+    try:
+        session.start()
+    except ReceiverError as exc:
+        err.print(f"[red]Error:[/] {exc}")
+        return 2
+    static_dir = args.static_dir or Path(__file__).resolve().parents[2] / "web" / "dist"
+    try:
+        app = create_app(session, cfg.api, static_dir=static_dir)
+        uvicorn = importlib.import_module("uvicorn")
+    except (RuntimeError, ImportError) as exc:
+        session.stop()
+        err.print(f"[red]Error:[/] {exc}")
+        return 2
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=cfg.api.host, port=cfg.api.port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, name="api-server", daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started or not thread.is_alive():
+            break
+        time.sleep(0.01)
+    if not server.started:
+        session.stop()
+        err.print("[red]Error:[/] no se pudo iniciar el servidor de la API")
+        return 2
+    console.print(f"API en http://{cfg.api.host}:{cfg.api.port}")
+    try:
+        if args.headless:
+            while session.receiver_error is None:
+                time.sleep(0.1)
+        else:
+            run_console(cfg, session, console)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
         session.stop()
     snap = session.snapshot()
     console.print(f"Recibidos {snap.received} paquetes.")
@@ -2851,7 +2933,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ask-script": _cmd_ask_script,
         "pilot": _cmd_pilot,
         "voice": _cmd_pending_group,
-        "serve": _cmd_pending_group,
+        "serve": _cmd_serve,
     }
     try:
         return handlers[args.command](args, console, err)
