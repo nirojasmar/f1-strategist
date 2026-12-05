@@ -299,8 +299,11 @@ class PlaybackSession:
         return self._pilot.snapshot()
 
     def voice_snapshot(self) -> VoiceSnapshot:
-        """Stub de V1: la voz se integra en V8."""
-        return VoiceSnapshot()
+        """Voz deshabilitada en reproducción salvo activación explícita."""
+        voice = getattr(self, "_voice", None)
+        if voice is None:
+            return VoiceSnapshot()
+        return voice.voice_snapshot()
 
     def set_voice(
         self,
@@ -309,7 +312,9 @@ class PlaybackSession:
         volume: float | None = None,
         rate: float | None = None,
     ) -> None:
-        """Stub de V1: la voz se integra en V8."""
+        voice = getattr(self, "_voice", None)
+        if voice is not None:
+            voice.set_voice(mute=mute, volume=volume, rate=rate)
 
     def _build_pilot(self) -> PilotEngine:
         return PilotEngine(
