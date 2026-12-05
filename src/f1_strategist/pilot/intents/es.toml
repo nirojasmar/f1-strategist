@@ -492,3 +492,38 @@ negative = [
 "tormenta" = 0.7
 "paraguas" = 0.6
 "escampa" = 0.8
+
+[intents.last_pit_status]
+negative = [
+    "vamos a parar",
+    "debemos parar",
+    "tenemos que parar",
+    "si paro",
+    "si paramos",
+    "parar ahora",
+    "entramos a boxes",
+    "entrar a boxes",
+    "no ha parado",
+]
+
+[intents.last_pit_status.phrases]
+"hace cuanto paro" = 1.0
+"hace cuanto salio de boxes" = 1.0
+"cuando fue la ultima parada" = 1.0
+"cuando fue su ultima parada" = 1.0
+"desde su ultima parada" = 0.95
+"desde la ultima parada" = 0.95
+"ultima parada" = 0.9
+"ha parado" = 0.9
+"ha hecho su parada" = 0.9
+"cuantas paradas ha hecho" = 0.9
+"cuantas paradas hizo" = 0.9
+"esta en boxes" = 0.9
+"sigue en boxes" = 0.9
+
+[intents.last_pit_status.keywords]
+"parada" = 0.5
+"paro" = 0.55
+"parado" = 0.5
+"boxes" = 0.45
+"pit" = 0.45

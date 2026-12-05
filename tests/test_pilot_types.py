@@ -140,7 +140,6 @@ def test_types_are_immutable() -> None:
 
     pending = {
         Intent.AGENT_CONTROL,
-        Intent.LAST_PIT_STATUS,
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
         Intent.TARGET_LAP_TIME,

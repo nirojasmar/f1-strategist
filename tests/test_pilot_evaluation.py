@@ -286,6 +286,21 @@ def _fake_router(
     elif any(
         k in norm
         for k in (
+            "hace cuanto paro",
+            "hace cuanto salio de boxes",
+            "ultima parada",
+            "ha parado",
+            "ha hecho su parada",
+            "cuantas paradas ha hecho",
+            "cuantas paradas hizo",
+            "esta en boxes",
+            "sigue en boxes",
+        )
+    ):
+        intent, confidence = Intent.LAST_PIT_STATUS, 0.93
+    elif any(
+        k in norm
+        for k in (
             "estrategia",
             "strategia",
             "boxes",
@@ -437,7 +452,6 @@ def test_pilot_questions_dataset_meets_minimum_counts_and_covers_all_intents() -
 
     pending = {
         Intent.AGENT_CONTROL,
-        Intent.LAST_PIT_STATUS,
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
         Intent.TARGET_LAP_TIME,

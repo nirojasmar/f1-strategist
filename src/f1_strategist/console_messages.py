@@ -88,6 +88,7 @@ PILOT_NO_CAR_AHEAD_TEXT = "No hay nadie delante de ti."
 PILOT_NO_CAR_BEHIND_TEXT = "No hay nadie detrás de ti."
 PILOT_DRIVER_RETIRED_TEXT = "El piloto que pides está retirado y no tengo datos suyos."
 PILOT_DRIVER_UNKNOWN_TEXT = "No sé a qué piloto te refieres; no tengo datos de esa referencia."
+PILOT_LAST_PIT_NONE_TEXT = "Todavía no ha hecho ninguna parada en esta carrera."
 PILOT_STALE_TEXT = " Los datos están desactualizados."
 PILOT_MISSING_TEXT = " No tengo {missing}."
 PILOT_GENERIC_TEXT = "Datos: {facts}."
@@ -114,6 +115,7 @@ _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
         Intent.ASK_STRATEGY: ("Estrategia", "estrategia"),
         Intent.PACE_DIAGNOSIS: ("Ritmo", "ritmo"),
         Intent.PIT_UNDERCUT: ("Undercut", "undercut"),
+        Intent.LAST_PIT_STATUS: ("Última parada", "la última parada"),
     }
 )
 
@@ -129,6 +131,7 @@ def _build_pilot_templates() -> dict[str, str]:
         "pilot.no_car_behind": PILOT_NO_CAR_BEHIND_TEXT,
         "pilot.driver_retired": PILOT_DRIVER_RETIRED_TEXT,
         "pilot.driver_unknown": PILOT_DRIVER_UNKNOWN_TEXT,
+        "pilot.last_pit.none": PILOT_LAST_PIT_NONE_TEXT,
         "pilot.stale": PILOT_STALE_TEXT,
         "pilot.missing": PILOT_MISSING_TEXT,
         "pilot.generic": PILOT_GENERIC_TEXT,
@@ -199,6 +202,13 @@ PILOT_FACT_LABELS = MappingProxyType(
         "laps_left": "vida estimada",
         "laps_remaining": "vueltas restantes",
         "last_lap_s": "última vuelta",
+        "last_pit.compound": "compuesto actual",
+        "last_pit.elapsed_min": "minutos desde la salida",
+        "last_pit.in_pit": "en boxes ahora",
+        "last_pit.laps_since_exit": "vueltas desde la salida",
+        "last_pit.name": "piloto",
+        "last_pit.stops": "paradas realizadas",
+        "last_pit.tyre_age_laps": "edad de neumáticos actual",
         "margin_kg": "margen",
         "margin_laps": "margen",
         "name": "piloto",

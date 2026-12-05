@@ -32,7 +32,6 @@ from f1_strategist.strategy.types import StrategySnapshot
 _PENDING_INTENTS = frozenset(
     {
         Intent.AGENT_CONTROL,
-        Intent.LAST_PIT_STATUS,
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
         Intent.TARGET_LAP_TIME,

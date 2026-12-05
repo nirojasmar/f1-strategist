@@ -7,6 +7,7 @@ from types import MappingProxyType
 
 from .tools_compare import compare_driver, gap_status
 from .tools_diagnosis import diagnose_pace
+from .tools_lastpit import last_pit_status
 from .tools_resources import TOOLS as RESOURCE_TOOLS
 from .tools_strategy import ask_strategy_or_simulate
 from .tools_undercut import pit_undercut
@@ -21,6 +22,7 @@ TOOLS: Mapping[Intent, Tool] = MappingProxyType(
         Intent.GAP_STATUS: gap_status,
         Intent.PACE_DIAGNOSIS: diagnose_pace,
         Intent.PIT_UNDERCUT: pit_undercut,
+        Intent.LAST_PIT_STATUS: last_pit_status,
     }
 )
 
