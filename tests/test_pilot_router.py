@@ -211,7 +211,6 @@ def test_catalog_loads_all_intents() -> None:
     pending = {
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
-        Intent.TARGET_LAP_TIME,
     }
     assert {pattern.intent for pattern in catalog.intents} == set(Intent) - {
         Intent.UNKNOWN

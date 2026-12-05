@@ -122,6 +122,7 @@ _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
         Intent.PIT_UNDERCUT: ("Undercut", "undercut"),
         Intent.AGENT_CONTROL: ("Control del ingeniero", "el control del ingeniero"),
         Intent.LAST_PIT_STATUS: ("Última parada", "la última parada"),
+        Intent.TARGET_LAP_TIME: ("Crono objetivo", "crono objetivo"),
     }
 )
 
@@ -157,6 +158,12 @@ def _build_pilot_templates() -> dict[str, str]:
         templates[prefix] = f"{lead}: {{facts}}."
         templates[f"{prefix}.partial"] = f"{lead}: {{facts}}. No tengo {{missing}}."
         templates[f"{prefix}.no_data"] = f"No tengo datos de {topic} ahora mismo."
+    # El crono objetivo siempre explica el supuesto del cálculo (V21).
+    prefix = f"pilot.answer.{Intent.TARGET_LAP_TIME.value}"
+    templates[prefix] = "Crono objetivo: {facts}. Supongo que la degradación no cambia."
+    templates[f"{prefix}.partial"] = (
+        "Crono objetivo: {facts}. No tengo {missing}. Supongo que la degradación no cambia."
+    )
     return templates
 
 
@@ -263,6 +270,21 @@ PILOT_FACT_LABELS = MappingProxyType(
         "strategy_set_index": "juego",
         "strategy_simulated": "simulación",
         "strategy_traffic_risk": "riesgo de tráfico",
+        "target.horizon_laps": "horizonte en vueltas",
+        "target.interval_s": "intervalo a cerrar",
+        "target.lap_time_s": "crono objetivo",
+        "target.player": "el piloto propio",
+        "target.player.best_lap_s": "mi mejor vuelta",
+        "target.player.pace_s": "mi ritmo limpio",
+        "target.qualifying.delta_s": "diferencia con el rival",
+        "target.rival": "el rival",
+        "target.rival.best_lap_s": "mejor vuelta del rival",
+        "target.rival.name": "rival",
+        "target.rival.pace_s": "ritmo limpio del rival",
+        "target.sector1_delta_s": "diferencia en el sector 1",
+        "target.sector2_delta_s": "diferencia en el sector 2",
+        "target.sector3_delta_s": "diferencia en el sector 3",
+        "target.viable": "viable",
         "total_laps": "vueltas totales",
         "track": "circuito",
         "track_temperature_c": "temperatura de pista",

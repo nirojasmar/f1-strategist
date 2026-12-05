@@ -295,6 +295,8 @@ def _fake_router(
         "dilo otra vez",
     }:
         intent, confidence = Intent.AGENT_CONTROL, 0.95
+    elif "crono" in norm or ("tiempo" in norm and ("batir" in norm or "alcanzar" in norm)):
+        intent, confidence = Intent.TARGET_LAP_TIME, 0.93
     elif "undercut" in norm:
         intent, confidence = Intent.PIT_UNDERCUT, 0.95
     elif any(
@@ -467,7 +469,6 @@ def test_pilot_questions_dataset_meets_minimum_counts_and_covers_all_intents() -
     pending = {
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
-        Intent.TARGET_LAP_TIME,
     }
     expected_intents = {
         intent for intent in Intent if intent is not Intent.UNKNOWN and intent not in pending

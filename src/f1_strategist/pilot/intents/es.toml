@@ -542,3 +542,22 @@ negative = [
 "parado" = 0.5
 "boxes" = 0.45
 "pit" = 0.45
+
+[intents.target_lap_time]
+
+[intents.target_lap_time.phrases]
+"que crono necesito" = 0.95
+"crono necesito" = 0.9
+"que tiempo necesito" = 0.9
+"tiempo necesito para alcanzar" = 0.95
+"que vuelta necesito" = 0.85
+"que ritmo necesito" = 0.8
+"tiempo a batir" = 0.85
+"crono para alcanzar" = 0.9
+"crono para coger" = 0.9
+
+[intents.target_lap_time.keywords]
+"crono" = 0.6
+"alcanzar" = 0.5
+"coger" = 0.4
+"batir" = 0.5

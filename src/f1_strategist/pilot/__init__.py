@@ -11,6 +11,7 @@ from .tools_diagnosis import diagnose_pace
 from .tools_lastpit import last_pit_status
 from .tools_resources import TOOLS as RESOURCE_TOOLS
 from .tools_strategy import ask_strategy_or_simulate
+from .tools_target import target_lap_time
 from .tools_undercut import pit_undercut
 from .types import Intent, Tool
 
@@ -25,6 +26,7 @@ TOOLS: Mapping[Intent, Tool] = MappingProxyType(
         Intent.PACE_DIAGNOSIS: diagnose_pace,
         Intent.PIT_UNDERCUT: pit_undercut,
         Intent.LAST_PIT_STATUS: last_pit_status,
+        Intent.TARGET_LAP_TIME: target_lap_time,
     }
 )
 

@@ -141,7 +141,6 @@ def test_types_are_immutable() -> None:
     pending = {
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
-        Intent.TARGET_LAP_TIME,
     }
     assert set(TOOLS) == set(Intent) - {Intent.UNKNOWN} - pending
 

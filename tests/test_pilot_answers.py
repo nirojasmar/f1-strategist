@@ -33,7 +33,6 @@ _PENDING_INTENTS = frozenset(
     {
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
-        Intent.TARGET_LAP_TIME,
     }
 )
 ANSWER_INTENTS = tuple(
