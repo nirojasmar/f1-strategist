@@ -139,7 +139,6 @@ def test_types_are_immutable() -> None:
         answer.params["driver"] = "Verstappen"  # type: ignore[index]
 
     pending = {
-        Intent.AGENT_CONTROL,
         Intent.LAST_PIT_STATUS,
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,

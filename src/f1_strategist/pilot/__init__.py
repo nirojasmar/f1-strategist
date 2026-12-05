@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from .tools_compare import compare_driver, gap_status
+from .tools_control import control_tool
 from .tools_diagnosis import diagnose_pace
 from .tools_resources import TOOLS as RESOURCE_TOOLS
 from .tools_strategy import ask_strategy_or_simulate
@@ -16,6 +17,7 @@ from .types import Intent, Tool
 TOOLS: Mapping[Intent, Tool] = MappingProxyType(
     {
         **RESOURCE_TOOLS,
+        Intent.AGENT_CONTROL: control_tool,
         Intent.ASK_STRATEGY: ask_strategy_or_simulate,
         Intent.COMPARE_DRIVER: compare_driver,
         Intent.GAP_STATUS: gap_status,

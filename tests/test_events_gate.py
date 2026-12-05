@@ -143,8 +143,8 @@ def test_deferred_signal_expires() -> None:
     assert expired[0].reason == "deferred_expired"
 
 
-def test_muted_suppresses_everything_and_reset_preserves_mute() -> None:
-    gate = EventGate(_cfg())
+def test_muted_suppresses_everything_when_criticals_are_not_kept() -> None:
+    gate = EventGate(_cfg(), mute_keeps_critical=False)
     critical = _signal(
         event_id="track:1",
         priority=EventPriority.CRITICAL,
@@ -171,6 +171,22 @@ def test_muted_suppresses_everything_and_reset_preserves_mute() -> None:
     assert reset_snapshot.muted is True
     assert reset_snapshot.alerts == ()
     assert reset_snapshot.counters == {}
+
+
+def test_muted_keeps_critical_by_default() -> None:
+    gate = EventGate(_cfg())
+    critical = _signal(
+        event_id="track:1",
+        priority=EventPriority.CRITICAL,
+        category="track",
+        rule="track_incident",
+    )
+    gate.set_muted(True)
+
+    decision = gate.process((critical,), now=10.0, lap=2)[0]
+
+    assert decision.outcome is GateOutcome.EMIT
+    assert gate.snapshot().muted is True
 
 
 def test_muted_closed_signal_cleans_up_active_event_without_announcement() -> None:

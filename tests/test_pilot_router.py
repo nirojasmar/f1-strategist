@@ -209,7 +209,6 @@ def test_invalid_catalog_is_rejected(data: dict[str, object]) -> None:
 def test_catalog_loads_all_intents() -> None:
     catalog = load_catalog("es")
     pending = {
-        Intent.AGENT_CONTROL,
         Intent.LAST_PIT_STATUS,
         Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,

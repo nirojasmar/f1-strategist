@@ -50,6 +50,25 @@ class _CompletionRecordingPilot(PilotEngine):
         self.completed = self._recent[-1]
 
 
+class _SessionPilotControl:
+    """Adapta el control del agente al núcleo sin acoplar el piloto a la sesión."""
+
+    def __init__(self, session: CaptureSession) -> None:
+        self._session = session
+
+    def set_muted(self, muted: bool) -> None:
+        self._session._event_engine.set_muted(muted)
+        self._session.set_voice(mute=muted)
+
+    def repeat_last(self) -> None:
+        # shortcut: sin voz (V5) no hay habla que repetir; V8 lo conectará.
+        return None
+
+    def last_message(self) -> str | None:
+        messages = self._session.agent_snapshot().messages
+        return messages[-1].text if messages else None
+
+
 class CaptureSession:
     def __init__(
         self,
@@ -69,6 +88,7 @@ class CaptureSession:
         self._agent = agent_communicator or build_communicator(
             config.agent, config.llm, pilot=config.pilot
         )
+        self._pilot_control = _SessionPilotControl(self)
         self._pilot = self._build_pilot()
         self._queue: queue.Queue[CapturedPacket] = queue.Queue(maxsize=queue_size)
         self._receiver = UdpReceiver(config.telemetry, self._queue, self.stats)
@@ -398,6 +418,7 @@ class CaptureSession:
             snapshots=self._pilot_inputs,
             followup=getattr(self._agent, "submit_followup", None),
             note_interaction=self._note_pilot_interaction,
+            control=self._pilot_control,
             metrics_config=self.config.metrics,
             strategy_config=self.config.strategy,
         )

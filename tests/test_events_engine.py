@@ -335,7 +335,7 @@ def test_session_change_and_flashback_reset_the_engine() -> None:
     assert rule.calls == 4
 
 
-def test_muted_agent_detects_and_records_without_emitting() -> None:
+def test_muted_agent_detects_and_keeps_critical_alerts() -> None:
     rule = _SpyRule(active=True)
     engine = EventEngine(
         EventsConfig(),
@@ -348,9 +348,9 @@ def test_muted_agent_detects_and_records_without_emitting() -> None:
     snapshot = engine.snapshot()
     assert rule.calls == 1
     assert snapshot.muted is True
-    assert snapshot.alerts == ()
-    assert snapshot.counters["muted"] == 1
-    assert snapshot.counters["suppress"] == 1
+    assert len(snapshot.alerts) == 1
+    assert snapshot.alerts[0].priority is EventPriority.CRITICAL
+    assert snapshot.counters["emitted"] == 1
 
 
 def test_evaluate_once_is_pure_and_returns_signals_and_decisions() -> None:

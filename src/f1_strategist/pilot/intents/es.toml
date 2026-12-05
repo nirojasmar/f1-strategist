@@ -492,3 +492,18 @@ negative = [
 "tormenta" = 0.7
 "paraguas" = 0.6
 "escampa" = 0.8
+
+[intents.agent_control]
+
+[intents.agent_control.phrases]
+"dejame manejar" = 1.0
+"silencio" = 1.0
+"calla" = 1.0
+"callate" = 1.0
+"puedes hablar" = 1.0
+"ya puedes hablar" = 1.0
+"habla" = 0.9
+"hablame" = 0.9
+"activa el ingeniero" = 1.0
+"repite" = 1.0
+"dilo otra vez" = 1.0
