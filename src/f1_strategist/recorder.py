@@ -25,6 +25,7 @@ from .fingerprint import (
     GateFingerprintAccumulator,
     PilotFingerprintAccumulator,
     RunInfo,
+    VoiceFingerprintAccumulator,
     build_run_info,
     compute_capture_fingerprint,
     compute_strategy_fingerprint,
@@ -45,6 +46,7 @@ from .store import (
     Participant,
     SessionInfo,
     SessionStore,
+    SpeechEventRecord,
     StoredAgentMessage,
     StoredDetectedEvent,
     StoredError,
@@ -52,9 +54,12 @@ from .store import (
     StoredGateDecision,
     StoredLLMCall,
     StoredPilotQuery,
+    StoredSpeechEvent,
     StoredStrategyEvaluation,
+    StoredVoiceUtterance,
     StoreError,
     TyreInventorySnapshot,
+    VoiceUtteranceRecord,
 )
 from .store.sqlite_store import InventoryKind, SessionSource
 from .strategy.engine import StrategyEngine
@@ -125,6 +130,12 @@ class RecorderStore(Protocol):
 
     def add_pilot_queries(self, session_id: int, queries: Iterable[StoredPilotQuery]) -> None: ...
 
+    def add_voice_utterances(
+        self, session_id: int, utterances: Iterable[StoredVoiceUtterance]
+    ) -> None: ...
+
+    def add_speech_events(self, session_id: int, events: Iterable[StoredSpeechEvent]) -> None: ...
+
 
 def _enum_value(value: object) -> str:
     raw = getattr(value, "value", value)
@@ -162,6 +173,8 @@ class _Batch:
     llm_calls: tuple[StoredLLMCall, ...] = ()
     agent_messages: tuple[StoredAgentMessage, ...] = ()
     pilot_queries: tuple[StoredPilotQuery, ...] = ()
+    voice_utterances: tuple[StoredVoiceUtterance, ...] = ()
+    speech_events: tuple[StoredSpeechEvent, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +230,7 @@ class SessionRecorder:
         default_profile: tuple[str, str] | None = None,
         strategy_config: StrategyConfig | None = None,
         pilot_record_text: bool = True,
+        voice_deterministic: bool = False,
     ) -> None:
         self._store = store
         self._config = config
@@ -231,6 +245,7 @@ class SessionRecorder:
         )
         self._default_profile = default_profile
         self._pilot_record_text = pilot_record_text
+        self._voice_deterministic = voice_deterministic
         self._profiles: dict[int, tuple[str, str]] = {}
         self._lock = threading.Lock()
         self._queue: queue.Queue[_Batch | _Barrier | _Stop] = queue.Queue(maxsize=config.queue_size)
@@ -277,6 +292,9 @@ class SessionRecorder:
         self._agent_fingerprint = AgentFingerprintAccumulator()
         self._pilot_seq = 0
         self._pilot_fingerprint = PilotFingerprintAccumulator()
+        self._voice_utterance_seq = 0
+        self._speech_event_seq = 0
+        self._voice_fingerprint = VoiceFingerprintAccumulator()
         self._last_strategy_lap: int | None = None
         self._last_strategy_revision: int | None = None
         self._last_strategy_inputs_hash: str | None = None
@@ -752,6 +770,89 @@ class SessionRecorder:
         except Exception as exc:  # noqa: BLE001 - el grabador nunca detiene la captura
             self._remember_error(exc)
 
+    def record_voice(
+        self,
+        utterances: Iterable[VoiceUtteranceRecord],
+        events: Iterable[SpeechEventRecord],
+        observed_at: float,
+    ) -> None:
+        """Encola preguntas reconocidas y resultados de habla sin bloquear al consumidor."""
+        try:
+            utterance_values = tuple(utterances)
+            event_values = tuple(events)
+            if not utterance_values and not event_values:
+                return
+            if not math.isfinite(observed_at):
+                raise ValueError("observed_at debe ser finito")
+            with self._lock:
+                info = self._producer_info
+                uid = self._session_uid
+                if info is None or uid is None:
+                    return
+                utterance_start = self._voice_utterance_seq
+                event_start = self._speech_event_seq
+                utterance_rows = tuple(
+                    StoredVoiceUtterance(
+                        seq=utterance_start + index,
+                        t_sim_s=observed_at,
+                        utterance_id=item.utterance_id,
+                        confidence=item.confidence,
+                        duration_s=item.duration_s,
+                        stt_s=item.stt_s,
+                        language=item.language,
+                        text=item.text if self._pilot_record_text else None,
+                        action=getattr(item, "action", None),
+                        query_id=getattr(item, "query_id", None),
+                    )
+                    for index, item in enumerate(utterance_values, 1)
+                )
+                event_rows = tuple(
+                    StoredSpeechEvent(
+                        seq=event_start + index,
+                        t_sim_s=observed_at,
+                        speech_id=item.speech_id,
+                        priority=getattr(item, "priority", "unknown"),
+                        outcome=item.outcome,
+                        first_audio_s=item.first_audio_s,
+                        total_s=item.total_s,
+                        alert_id=getattr(item, "alert_id", None),
+                        query_id=getattr(item, "query_id", None),
+                        error=item.error,
+                    )
+                    for index, item in enumerate(event_values, 1)
+                )
+                fingerprint_state = self._voice_fingerprint
+                if self._voice_deterministic:
+                    fingerprint_state = self._voice_fingerprint.copy()
+                    fingerprint_state.add((*utterance_rows, *event_rows))
+                    info = replace(info, voice_fingerprint=fingerprint_state.fingerprint)
+                incomplete = self._writer_incomplete or uid in self._dropped_by_uid
+            enqueued = self._enqueue(
+                _Batch(
+                    session_uid=uid,
+                    session_info=info,
+                    participants=(),
+                    laps=(),
+                    events=(),
+                    metrics=(),
+                    errors=(),
+                    incomplete=incomplete,
+                    incomplete_uids=self._incomplete_uids(),
+                    voice_utterances=utterance_rows,
+                    speech_events=event_rows,
+                )
+            )
+            if enqueued:
+                with self._lock:
+                    # Una sesión nueva pudo empezar mientras el lote esperaba.
+                    if self._session_uid == uid:
+                        self._voice_utterance_seq = utterance_start + len(utterance_rows)
+                        self._speech_event_seq = event_start + len(event_rows)
+                        self._voice_fingerprint = fingerprint_state
+                        self._producer_info = info
+        except Exception as exc:  # noqa: BLE001 - el grabador nunca detiene la captura
+            self._remember_error(exc)
+
     def flush(self, timeout: float) -> bool:
         """Espera, con límite, a que el escritor confirme todo el trabajo encolado."""
         if not math.isfinite(timeout) or timeout <= 0:
@@ -952,6 +1053,9 @@ class SessionRecorder:
         self._agent_fingerprint = AgentFingerprintAccumulator()
         self._pilot_seq = 0
         self._pilot_fingerprint = PilotFingerprintAccumulator()
+        self._voice_utterance_seq = 0
+        self._speech_event_seq = 0
+        self._voice_fingerprint = VoiceFingerprintAccumulator()
         self._last_strategy_lap = None
         self._last_strategy_revision = None
         self._last_strategy_inputs_hash = None
@@ -1359,6 +1463,10 @@ class SessionRecorder:
             self._store.add_agent_messages(session_id, batch.agent_messages)
         if batch.pilot_queries:
             self._store.add_pilot_queries(session_id, batch.pilot_queries)
+        if batch.voice_utterances:
+            self._store.add_voice_utterances(session_id, batch.voice_utterances)
+        if batch.speech_events:
+            self._store.add_speech_events(session_id, batch.speech_events)
         return created_session_id
 
     def _close_current(

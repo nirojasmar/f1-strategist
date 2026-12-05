@@ -215,7 +215,7 @@ def test_readonly_v9_store_reads_agent_messages_without_query_columns(
     path = tmp_path / "v9.db"
     connection = sqlite3.connect(path)
     try:
-        apply_migrations(connection, MIGRATIONS[:-2])
+        apply_migrations(connection, MIGRATIONS[:-3])
         connection.execute(
             "INSERT INTO sessions (session_uid, source, started_at_utc, agent_fingerprint) "
             "VALUES ('123', 'live', '2026-11-05T10:00:00Z', ?)",
@@ -245,7 +245,7 @@ def test_readonly_v10_store_reads_pilot_queries_without_exchange_payload(
     path = tmp_path / "v10.db"
     connection = sqlite3.connect(path)
     try:
-        apply_migrations(connection, MIGRATIONS[:-1])
+        apply_migrations(connection, MIGRATIONS[:-2])
         connection.execute(
             "INSERT INTO sessions (session_uid, source, started_at_utc, agent_fingerprint) "
             "VALUES ('123', 'live', '2026-11-05T10:00:00Z', ?)",
