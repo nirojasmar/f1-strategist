@@ -107,6 +107,29 @@ PILOT_UNSUPPORTED_DEFENSIVE_UNDERCUT_TEXT = (
 PILOT_UNSUPPORTED_RIVAL_GAP_TEXT = (
     "Solo tengo los intervalos del coche propio; no puedo darte el intervalo de ese piloto."
 )
+PILOT_PROJECTION_NOT_A_RACE_TEXT = (
+    "Esto no es una carrera, así que no hay paradas obligatorias que proyectar."
+)
+PILOT_PROJECTION_SPRINT_TEXT = (
+    "En un sprint no hay paradas obligatorias: no puedo proyectar la posición por esa regla."
+)
+PILOT_PROJECTION_SHORT_RACE_TEXT = (
+    "La carrera es demasiado corta para la regla de paradas obligatorias."
+)
+PILOT_PROJECTION_WET_TEXT = (
+    "Con lluvia o neumáticos de lluvia no aplico la regla de paradas obligatorias."
+)
+PILOT_PROJECTION_SAFETY_CAR_TEXT = (
+    "Con el coche de seguridad en pista no puedo proyectar la posición: el cálculo supone "
+    "una carrera en verde."
+)
+PILOT_PROJECTION_NONE_PENDING_TEXT = (
+    "No hay paradas obligatorias pendientes: tu posición actual ya es la proyectada."
+)
+PILOT_PROJECTION_DISCLAIMER_TEXT = (
+    " Es una estimación: misma pérdida de boxes para todos, cada rival para de inmediato "
+    "y sin coche de seguridad."
+)
 
 _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
     {
@@ -122,6 +145,7 @@ _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
         Intent.PIT_UNDERCUT: ("Undercut", "undercut"),
         Intent.AGENT_CONTROL: ("Control del ingeniero", "el control del ingeniero"),
         Intent.LAST_PIT_STATUS: ("Última parada", "la última parada"),
+        Intent.PROJECTED_POSITION: ("Posición proyectada", "la posición proyectada"),
     }
 )
 
@@ -145,6 +169,12 @@ def _build_pilot_templates() -> dict[str, str]:
         "pilot.unsupported.overcut": PILOT_UNSUPPORTED_OVERCUT_TEXT,
         "pilot.unsupported.defensive_undercut": PILOT_UNSUPPORTED_DEFENSIVE_UNDERCUT_TEXT,
         "pilot.unsupported.rival_gap": PILOT_UNSUPPORTED_RIVAL_GAP_TEXT,
+        "pilot.projection.not_a_race": PILOT_PROJECTION_NOT_A_RACE_TEXT,
+        "pilot.projection.sprint": PILOT_PROJECTION_SPRINT_TEXT,
+        "pilot.projection.short_race": PILOT_PROJECTION_SHORT_RACE_TEXT,
+        "pilot.projection.wet": PILOT_PROJECTION_WET_TEXT,
+        "pilot.projection.safety_car": PILOT_PROJECTION_SAFETY_CAR_TEXT,
+        "pilot.projection.none_pending": PILOT_PROJECTION_NONE_PENDING_TEXT,
         "pilot.missing_template": PILOT_MISSING_TEMPLATE,
         "pilot.repeat_request": PILOT_REPEAT_REQUEST_TEXT,
         "pilot.answer.agent_control.mute": PILOT_AGENT_MUTED_TEXT,
@@ -157,6 +187,11 @@ def _build_pilot_templates() -> dict[str, str]:
         templates[prefix] = f"{lead}: {{facts}}."
         templates[f"{prefix}.partial"] = f"{lead}: {{facts}}. No tengo {{missing}}."
         templates[f"{prefix}.no_data"] = f"No tengo datos de {topic} ahora mismo."
+    projected = f"pilot.answer.{Intent.PROJECTED_POSITION.value}"
+    templates[projected] = "Posición proyectada: {facts}." + PILOT_PROJECTION_DISCLAIMER_TEXT
+    templates[f"{projected}.partial"] = (
+        "Posición proyectada: {facts}. No tengo {missing}." + PILOT_PROJECTION_DISCLAIMER_TEXT
+    )
     return templates
 
 
@@ -243,6 +278,14 @@ PILOT_FACT_LABELS = MappingProxyType(
         "pit_lap": "vuelta de parada",
         "pit_loss_s": "pérdida en boxes",
         "position": "posición",
+        "projected_position": "posición proyectada",
+        "projected_position_high": "posición proyectada máxima",
+        "projected_position_low": "posición proyectada mínima",
+        "projection.pending_rivals": "rivales con parada pendiente",
+        "projection.player_compounds": "tus compuestos",
+        "projection.player_gap": "tu intervalo con el líder",
+        "projection.rival_compounds": "los compuestos de algunos rivales",
+        "projection.rival_gaps": "los intervalos de algunos rivales",
         "probability_pct": "probabilidad",
         "rain_probability_next_10_min_pct": "probabilidad de lluvia en 10 min",
         "rain_probability_next_30_min_pct": "probabilidad de lluvia en 30 min",

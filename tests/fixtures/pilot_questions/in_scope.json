@@ -127,7 +127,7 @@
   {"id": "up1-08", "text": "Déjame manejar", "expected_intent": "agent_control", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-09", "text": "Cómo van mis tiempos?", "expected_intent": "pace_diagnosis", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-10", "text": "Paro?", "expected_intent": "ask_strategy", "expect_no_entity": true, "tags": ["up1_sample"]},
-  {"id": "up1-11", "text": "Cuál es mi posición real?", "expected_intent": "general_race_state", "expect_no_entity": true, "tags": ["up1_sample", "interim_routing", "projected_position_blocked"]},
+  {"id": "up1-11", "text": "Cuál es mi posición real?", "expected_intent": "projected_position", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-12", "text": "Silencio", "expected_intent": "agent_control", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-13", "text": "Cómo va mi ritmo comparado al líder?", "expected_intent": "compare_driver", "expected_car_index": 2, "tags": ["up1_sample"]},
   {"id": "up1-14", "text": "Ritmo de Hamilton", "expected_intent": "compare_driver", "expected_car_index": 1, "tags": ["up1_sample", "real_driver_grid"], "grid": [{"car_index": 0, "position": 4, "name": "Adrian Vance", "team": "Williams", "race_number": 23, "is_player": true}, {"car_index": 1, "position": 1, "name": "Lewis Hamilton", "team": "Ferrari", "race_number": 44}]},
