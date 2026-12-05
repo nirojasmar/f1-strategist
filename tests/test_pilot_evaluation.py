@@ -356,6 +356,17 @@ def _fake_router(
     elif any(
         k in norm
         for k in (
+            "escampa",
+            "deja de llover",
+            "para la lluvia",
+            "se seca la pista",
+            "seca la pista",
+        )
+    ):
+        intent, confidence = Intent.TRACK_DRYING, 0.91
+    elif any(
+        k in norm
+        for k in (
             "llover",
             "lluvia",
             "prevision",
@@ -365,7 +376,6 @@ def _fake_router(
             "temperatura",
             "intermedios",
             "pronostico",
-            "escampa",
         )
     ):
         intent, confidence = Intent.WEATHER_FORECAST, 0.91
@@ -467,7 +477,6 @@ def test_pilot_questions_dataset_meets_minimum_counts_and_covers_all_intents() -
     assert len(dataset.dialogue_sequences) >= 10
 
     pending = {
-        Intent.TRACK_DRYING,
         Intent.TARGET_LAP_TIME,
     }
     expected_intents = {

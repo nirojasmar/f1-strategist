@@ -138,7 +138,7 @@
   {"id": "up1-19", "text": "Qué estrategias tienes?", "expected_intent": "ask_strategy", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-20", "text": "No me siento cómodo con las llantas", "expected_intent": "tyre_life", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-21", "text": "Clima", "expected_intent": "weather_forecast", "expect_no_entity": true, "tags": ["up1_sample"]},
-  {"id": "up1-22", "text": "En cuánto escampa?", "expected_intent": "weather_forecast", "expect_no_entity": true, "tags": ["up1_sample", "interim_routing", "track_drying_blocked"]},
+  {"id": "up1-22", "text": "En cuánto escampa?", "expected_intent": "track_drying", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-23", "text": "Posición estimada", "expected_intent": "general_race_state", "expect_no_entity": true, "tags": ["up1_sample", "interim_routing", "projected_position_blocked"]},
   {"id": "up1-24", "text": "Estoy mejorando?", "expected_intent": "pace_diagnosis", "expect_no_entity": true, "tags": ["up1_sample"]},
   {"id": "up1-29", "text": "Cúal es la posición de Pastri", "expected_intent": "compare_driver", "expected_car_index": 1, "tags": ["up1_sample", "real_driver_grid", "fuzzy_name"], "grid": [{"car_index": 0, "position": 4, "name": "Adrian Vance", "team": "Williams", "race_number": 23, "is_player": true}, {"car_index": 1, "position": 1, "name": "Oscar Piastri", "team": "McLaren", "race_number": 81}]},

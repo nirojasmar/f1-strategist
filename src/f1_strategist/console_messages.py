@@ -94,6 +94,21 @@ PILOT_NO_CAR_BEHIND_TEXT = "No hay nadie detrás de ti."
 PILOT_DRIVER_RETIRED_TEXT = "El piloto que pides está retirado y no tengo datos suyos."
 PILOT_DRIVER_UNKNOWN_TEXT = "No sé a qué piloto te refieres; no tengo datos de esa referencia."
 PILOT_LAST_PIT_NONE_TEXT = "Todavía no ha hecho ninguna parada en esta carrera."
+PILOT_TRACK_DRYING_NO_RAIN_TEXT = (
+    "Ahora no está lloviendo; el secado físico de la pista no llega por UDP, "
+    "así que no puedo prometer que esté seca."
+)
+PILOT_TRACK_DRYING_NO_WEATHER_TEXT = (
+    "No sé si está lloviendo ahora mismo; el secado físico de la pista no llega por UDP."
+)
+PILOT_TRACK_DRYING_NO_FORECAST_TEXT = (
+    "No tengo la previsión del juego para saber cuándo puede escampar; "
+    "el secado físico de la pista no llega por UDP."
+)
+PILOT_TRACK_DRYING_NO_CLEARING_TEXT = (
+    "La previsión del juego no muestra que la lluvia vaya a bajar del umbral; "
+    "el secado físico de la pista no llega por UDP."
+)
 PILOT_STALE_TEXT = " Los datos están desactualizados."
 PILOT_MISSING_TEXT = " No tengo {missing}."
 PILOT_GENERIC_TEXT = "Datos: {facts}."
@@ -146,6 +161,10 @@ _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
         Intent.AGENT_CONTROL: ("Control del ingeniero", "el control del ingeniero"),
         Intent.LAST_PIT_STATUS: ("Última parada", "la última parada"),
         Intent.PROJECTED_POSITION: ("Posición proyectada", "la posición proyectada"),
+        Intent.TRACK_DRYING: (
+            "Fin de la lluvia (el secado físico no llega por UDP)",
+            "fin de la lluvia",
+        ),
     }
 )
 
@@ -162,6 +181,10 @@ def _build_pilot_templates() -> dict[str, str]:
         "pilot.driver_retired": PILOT_DRIVER_RETIRED_TEXT,
         "pilot.driver_unknown": PILOT_DRIVER_UNKNOWN_TEXT,
         "pilot.last_pit.none": PILOT_LAST_PIT_NONE_TEXT,
+        "pilot.track_drying.no_rain": PILOT_TRACK_DRYING_NO_RAIN_TEXT,
+        "pilot.track_drying.no_weather": PILOT_TRACK_DRYING_NO_WEATHER_TEXT,
+        "pilot.track_drying.no_forecast": PILOT_TRACK_DRYING_NO_FORECAST_TEXT,
+        "pilot.track_drying.no_clearing": PILOT_TRACK_DRYING_NO_CLEARING_TEXT,
         "pilot.stale": PILOT_STALE_TEXT,
         "pilot.missing": PILOT_MISSING_TEXT,
         "pilot.generic": PILOT_GENERIC_TEXT,
@@ -228,6 +251,10 @@ PILOT_FACT_LABELS = MappingProxyType(
         "damage_floor_pct": "daño del suelo",
         "damage_gearbox_pct": "daño de la caja de cambios",
         "damage_pct": "daño",
+        "drying_offset_min": "minutos hasta que escampe",
+        "drying_rain_pct": "lluvia prevista",
+        "drying_weather": "clima previsto",
+        "forecast_accuracy": "exactitud del pronóstico",
         "fuel_consumption_per_lap": "consumo por vuelta",
         "fuel_in_tank_kg": "combustible restante",
         "fuel_kg": "combustible restante",

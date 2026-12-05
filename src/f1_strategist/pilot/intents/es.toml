@@ -492,7 +492,6 @@ negative = [
 "chubascos" = 0.6
 "tormenta" = 0.7
 "paraguas" = 0.6
-"escampa" = 0.8
 
 [intents.agent_control]
 
@@ -557,3 +556,26 @@ negative = [
 "posicion proyectada" = 1.0
 "posicion tras las paradas" = 0.95
 "donde estare despues de las paradas" = 1.0
+
+[intents.track_drying]
+negative = [
+    "va a llover",
+    "probabilidad de lluvia",
+    "temperatura",
+]
+
+[intents.track_drying.phrases]
+"en cuanto escampa" = 1.0
+"cuanto escampa" = 0.98
+"cuando escampa" = 0.98
+"cuando deja de llover" = 1.0
+"cuando para la lluvia" = 1.0
+"cuando se seca la pista" = 1.0
+"cuando se seca" = 0.9
+"deja de llover" = 0.95
+"para la lluvia" = 0.95
+"fin de la lluvia" = 0.95
+
+[intents.track_drying.keywords]
+"escampa" = 0.9
+"secar" = 0.6
