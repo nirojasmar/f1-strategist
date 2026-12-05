@@ -417,6 +417,8 @@ def _fake_router(
         )
     ):
         intent, confidence = Intent.TYRE_LIFE, 0.92
+    elif "posicion real" in norm:
+        intent, confidence = Intent.PROJECTED_POSITION, 0.95
     elif any(
         k in norm
         for k in (
@@ -465,7 +467,6 @@ def test_pilot_questions_dataset_meets_minimum_counts_and_covers_all_intents() -
     assert len(dataset.dialogue_sequences) >= 10
 
     pending = {
-        Intent.PROJECTED_POSITION,
         Intent.TRACK_DRYING,
         Intent.TARGET_LAP_TIME,
     }

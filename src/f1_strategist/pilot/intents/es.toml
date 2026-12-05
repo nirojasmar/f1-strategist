@@ -44,6 +44,7 @@ negative = [
     "parada",
     "boxes",
     "sector",
+    "posicion real",
     "compuesto",
     "aguantan",
     "desgaste",
@@ -542,3 +543,17 @@ negative = [
 "parado" = 0.5
 "boxes" = 0.45
 "pit" = 0.45
+
+[intents.projected_position]
+
+[intents.projected_position.phrases]
+"cual es mi posicion real" = 1.0
+"mi posicion real" = 1.0
+"posicion real" = 0.95
+"posicion real tras las paradas" = 1.0
+"posicion despues de las paradas" = 1.0
+"posicion con paradas obligatorias" = 1.0
+"posicion final con paradas obligatorias" = 1.0
+"posicion proyectada" = 1.0
+"posicion tras las paradas" = 0.95
+"donde estare despues de las paradas" = 1.0
