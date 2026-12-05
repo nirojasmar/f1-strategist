@@ -31,7 +31,15 @@ from .agent.evaluation import cases_from_calls, load_cases, replay_client, run_e
 from .agent.llm_client import OpenAICompatibleClient
 from .agent.types import CallOutcome, MessageSource
 from .capture import CaptureError
-from .config import AppConfig, ConfigError, LLMConfig, MetricsConfig, apply_overrides, load_config
+from .config import (
+    AppConfig,
+    ConfigError,
+    LLMConfig,
+    MetricsConfig,
+    VoiceConfig,
+    apply_overrides,
+    load_config,
+)
 from .console import _PilotConsole, _read_key_batch, format_bytes, render, run_console
 from .console_messages import (
     AGENT_EMPTY_MESSAGES,
@@ -113,6 +121,8 @@ from .strategy.review import review_strategy_evaluations
 from .strategy.types import StrategyEvaluation
 from .summary import summarize
 from .trim import trim_capture
+from .voice.bench import run_benchmark as run_voice_benchmark
+from .voice.bench import run_check as run_voice_check
 from .weekend_profile import WeekendProfile
 from .weekend_provider import profiles_for_capture, resolve_weekend_profile
 
@@ -627,7 +637,17 @@ def _build_parser() -> argparse.ArgumentParser:
     pilot_eval.add_argument("--out", type=Path, metavar="ARCHIVO", help="archivo JSON de salida")
     pilot_eval.add_argument("--json", action="store_true", help="imprime el informe en JSON")
 
-    sub.add_parser("voice", help="voz de salida y entrada")
+    voice = sub.add_parser("voice", help="voz de salida y entrada")
+    voice_sub = voice.add_subparsers(dest="voice_command", required=True)
+    voice_check = voice_sub.add_parser("check", help="comprueba dispositivos y motores de voz")
+    voice_check.add_argument("--fake", action="store_true", help="usa dobles, sin audio ni modelos")
+    voice_check.add_argument("--config", type=Path, help="archivo TOML de configuración")
+    voice_bench = voice_sub.add_parser("bench", help="mide latencia de TTS y STT")
+    voice_bench.add_argument("--runs", type=_positive_int, default=5, metavar="N")
+    voice_bench.add_argument("--note", help="etiqueta para las condiciones de la medición")
+    voice_bench.add_argument("--json", type=Path, metavar="ARCHIVO")
+    voice_bench.add_argument("--fake", action="store_true", help="usa dobles, sin audio ni modelos")
+    voice_bench.add_argument("--config", type=Path, help="archivo TOML de configuración")
     serve = sub.add_parser("serve", help="servidor de la API local y el dashboard")
     serve.add_argument("--config", type=Path, help="archivo TOML de configuración")
     serve.add_argument("--listen-address", help="IP donde escuchar la telemetría UDP")
@@ -2773,6 +2793,25 @@ def _cmd_llm_eval(args: argparse.Namespace, console: Console) -> int:
     return 0
 
 
+def _cmd_voice(args: argparse.Namespace, console: Console) -> int:
+    json_path: Path | None = getattr(args, "json", None)
+    if json_path is not None and args.config is not None and _same_file(json_path, args.config):
+        raise ValueError("El informe no puede sobrescribir la configuración.")
+    config: VoiceConfig = load_config(args.config).voice
+    if args.voice_command == "check":
+        report = run_voice_check(config, fake=args.fake)
+        console.print(report_json(report), markup=False, end="")
+        return 0 if report["ok"] else 1
+
+    report = run_voice_benchmark(config, runs=args.runs, note=args.note, fake=args.fake)
+    output = report_json(report)
+    if json_path is not None:
+        with json_path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(output)
+    console.print(output, markup=False, end="")
+    return 0
+
+
 def _cmd_ask(args: argparse.Namespace, console: Console, err: Console) -> int:
     if args.file is None or args.lap is None or args.question is None:
         raise ValueError('Uso: f1-strategist ask CAPTURA --lap N "pregunta"')
@@ -2932,7 +2971,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ask": _cmd_ask,
         "ask-script": _cmd_ask_script,
         "pilot": _cmd_pilot,
-        "voice": _cmd_pending_group,
+        "voice": lambda args, console, _err: _cmd_voice(args, console),
         "serve": _cmd_serve,
     }
     try:
