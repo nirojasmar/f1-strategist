@@ -87,6 +87,7 @@ PILOT_UNKNOWN_TEXT = (
 )
 PILOT_CLARIFICATION_TEXT = "¿A cuál te refieres: {options}?"
 PILOT_CLARIFICATION_NO_OPTIONS_TEXT = "¿A cuál te refieres?"
+VOICE_CONFIRM_DRIVER_TEXT = "¿Has dicho {driver}?"
 PILOT_LEADER_TEXT = "Vas primero: no hay nadie delante."
 PILOT_LAST_TEXT = "Vas último: no hay nadie detrás."
 PILOT_NO_CAR_AHEAD_TEXT = "No hay nadie delante de ti."
@@ -1005,6 +1006,7 @@ def render_diagnostic(item: DiagnosticMessage) -> str:
         "capture_flush_error",
         "capture_close_error",
         "weekend_profile_error",
+        "voice_error",
     }:
         labels = {
             "consumer_header_error": "Error al registrar una cabecera UDP",
@@ -1017,6 +1019,7 @@ def render_diagnostic(item: DiagnosticMessage) -> str:
             "capture_flush_error": "Error al vaciar la captura",
             "capture_close_error": "Error al cerrar la captura",
             "weekend_profile_error": "Error al preparar el perfil del fin de semana",
+            "voice_error": "Error inesperado en el motor de voz",
         }
         return f"{labels[key]}: {item.get('error')}"
     if key == "parser_rejection":
