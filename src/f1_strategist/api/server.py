@@ -29,7 +29,7 @@ from f1_strategist.config import ApiConfig
 from f1_strategist.ports import SessionPort
 
 if TYPE_CHECKING:  # pragma: no cover
-    from fastapi import Request, WebSocket
+    from fastapi import Request, WebSocket  # pyright: ignore[reportMissingImports]
 
 _API_EXTRA_HINT = "La API requiere el extra 'api'; instala con `uv sync --extra api`."
 
