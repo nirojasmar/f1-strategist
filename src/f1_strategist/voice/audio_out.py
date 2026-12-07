@@ -132,6 +132,15 @@ def _resolve_output_device(devices: Sequence[AudioDeviceInfo], requested: str | 
     raise VoiceError(f"audio: no existe el dispositivo de salida {requested!r}")
 
 
+def _default_output_index(default: object) -> int | None:
+    """``sounddevice`` devuelve ``_InputOutputPair``, no una tupla normal."""
+    try:
+        value = default[1]  # type: ignore[index]
+    except (TypeError, IndexError, KeyError):
+        return None
+    return value if isinstance(value, int) else None
+
+
 def _simulate(
     clip: AudioClip,
     cancel: threading.Event | None,
@@ -260,7 +269,7 @@ class SystemAudioOutput:
             default = sounddevice.default.device
         except Exception as exc:  # noqa: BLE001 - backend ajeno
             raise VoiceError(f"audio: no se pudieron listar los dispositivos: {exc}") from exc
-        default_out = default[1] if isinstance(default, (tuple, list)) else None
+        default_out = _default_output_index(default)
         devices: list[AudioDeviceInfo] = []
         for index, device in enumerate(raw_devices):
             if int(device["max_output_channels"]) <= 0:

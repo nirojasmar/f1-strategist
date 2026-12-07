@@ -10,6 +10,7 @@ import wave
 from array import array
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -211,6 +212,34 @@ def test_missing_backend_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> 
 
     with pytest.raises(VoiceError, match="sounddevice"):
         SystemAudioOutput().play(_clip())
+
+
+def test_list_output_devices_reads_sounddevice_input_output_pair(monkeypatch) -> None:
+    class _Pair:
+        def __init__(self, input_index: int, output_index: int) -> None:
+            self._values = (input_index, output_index)
+
+        def __getitem__(self, index: int) -> int:
+            return self._values[index]
+
+    raw = [
+        {"max_output_channels": 2, "default_samplerate": 48_000, "name": "Altavoz"},
+        {"max_output_channels": 2, "default_samplerate": 48_000, "name": "Auriculares"},
+    ]
+    sounddevice = SimpleNamespace(
+        query_devices=lambda: raw,
+        default=SimpleNamespace(device=_Pair(1, 1)),
+    )
+
+    output = SystemAudioOutput()
+    monkeypatch.setattr(output, "_load", lambda: (sounddevice, None))
+
+    devices = output.list_output_devices()
+
+    assert [(device.id, device.is_default) for device in devices] == [
+        ("0", False),
+        ("1", True),
+    ]
 
 
 def test_resolve_device_accepts_id_or_name() -> None:

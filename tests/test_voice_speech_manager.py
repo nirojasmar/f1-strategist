@@ -257,13 +257,24 @@ def test_followup_inside_the_window_is_spoken() -> None:
 
 
 def test_lap_change_discards_and_keeps_the_pending_queue() -> None:
-    pending = _req("pendiente", SpeechPriority.ANSWER)
+    pending = _req("pendiente", SpeechPriority.ANSWER, lap=2)
     request = _req("vieja", SpeechPriority.ANSWER, lap=1)
 
     decision = _decision((pending,), request, current_lap=2)
 
     assert decision.pending == (pending,)
     assert decision.dropped[0].outcome is SpeechOutcome.DISCARDED_STALE
+    assert decision.dropped[0].reason == "lap_changed"
+
+
+def test_pending_from_another_lap_is_pruned_too() -> None:
+    old = _req("vieja", SpeechPriority.ANSWER, lap=1)
+    current = _req("actual", SpeechPriority.ANSWER, lap=2)
+
+    decision = _decision((old,), current, current_lap=2)
+
+    assert decision.pending == (current,)
+    assert [dropped.request for dropped in decision.dropped] == [old]
     assert decision.dropped[0].reason == "lap_changed"
 
 
@@ -381,12 +392,46 @@ def test_queue_limit_prefers_the_oldest_among_equal_priorities() -> None:
 
 
 def test_dropped_request_does_not_clear_the_pending_queue() -> None:
-    pending = _req("pendiente", SpeechPriority.ANSWER)
+    pending = _req("pendiente", SpeechPriority.ANSWER, created_at=19.0)
     stale = _req("caducada", SpeechPriority.ANSWER, created_at=0.0)
 
     decision = _decision((pending,), stale, now_s=20.0)
 
     assert decision.pending == (pending,)
+
+
+def test_expired_pending_is_pruned_when_new_speech_arrives() -> None:
+    stale = _req("caducada", SpeechPriority.ANSWER, created_at=0.0)
+    fresh = _req("nueva", SpeechPriority.ANSWER, created_at=9.0)
+
+    decision = _decision((stale,), fresh, now_s=10.0, policy=_policy(max_age_s=5.0))
+
+    assert decision.pending == (fresh,)
+    assert [dropped.request for dropped in decision.dropped] == [stale]
+    assert decision.dropped[0].outcome is SpeechOutcome.DISCARDED_STALE
+    assert decision.dropped[0].reason == "max_age_s"
+
+
+def test_answers_and_criticals_bypass_the_duplicate_window() -> None:
+    recent = (SpokenRecord("hola", spoken_at_s=0.0),)
+
+    for priority in (SpeechPriority.ANSWER, SpeechPriority.CRITICAL):
+        decision = _decision(request=_req("hola", priority), now_s=1.0, recent=recent)
+        assert [request.text for request in decision.pending] == ["hola"]
+        assert decision.dropped == ()
+
+
+def test_muted_pending_is_pruned_and_reported() -> None:
+    strategic = _req("aviso", SpeechPriority.STRATEGIC)
+    critical = _req("crítica", SpeechPriority.CRITICAL)
+    answer = _req("respuesta", SpeechPriority.ANSWER)
+
+    decision = _decision((strategic, critical), answer, muted=True)
+
+    assert decision.pending == (critical, answer)
+    muted = [dropped for dropped in decision.dropped if dropped.outcome is SpeechOutcome.MUTED]
+    assert [dropped.request for dropped in muted] == [strategic]
+    assert muted[0].reason == "muted"
 
 
 @pytest.mark.parametrize(
@@ -477,6 +522,7 @@ def test_stop_current_cuts_playback() -> None:
 
         assert manager.wait_idle(2.0)
         assert events[0].outcome is SpeechOutcome.INTERRUPTED
+        assert events[0].error == "ptt"
         assert manager.snapshot().counters["interrupted"] == 1
     finally:
         manager.close()
@@ -515,6 +561,121 @@ def test_mute_is_hot_and_respects_critical() -> None:
         manager.submit(_req("crítica", SpeechPriority.CRITICAL), current_lap=1, now_s=0.0)
         assert manager.wait_idle(2.0)
         assert events[1].outcome is SpeechOutcome.SPOKEN
+    finally:
+        manager.close()
+
+
+def test_set_muted_filters_the_pending_queue() -> None:
+    output = _GatedOutput()
+    events: list[SpeechEvent] = []
+    manager, _ = _manager(output=output, events=events)
+    try:
+        manager.submit(_req("primera", SpeechPriority.STRATEGIC), current_lap=1, now_s=0.0)
+        assert output.wait_plays(1)
+        manager.submit(_req("segunda", SpeechPriority.STRATEGIC), current_lap=1, now_s=0.0)
+
+        manager.set_muted(True)
+        assert manager.snapshot().counters["muted"] == 1
+        output.release()
+        assert manager.wait_idle(2.0)
+        assert [event.outcome for event in events] == [
+            SpeechOutcome.MUTED,
+            SpeechOutcome.SPOKEN,
+        ]
+        assert events[0].error == "muted"
+    finally:
+        manager.close()
+
+
+def test_expired_message_is_not_spoken_by_the_worker() -> None:
+    output = _GatedOutput()
+    events: list[SpeechEvent] = []
+    manager, clock = _manager(output=output, events=events)
+    try:
+        manager.submit(_req("primera", created_at=0.0), current_lap=1, now_s=0.0)
+        assert output.wait_plays(1)
+        manager.submit(_req("caduca", created_at=0.0), current_lap=1, now_s=0.0)
+        clock.advance(20.0)
+        output.release()
+        assert manager.wait_idle(2.0)
+        assert [event.outcome for event in events] == [
+            SpeechOutcome.SPOKEN,
+            SpeechOutcome.DISCARDED_STALE,
+        ]
+        assert events[1].error == "max_age_s"
+        assert len(output.plays) == 1
+    finally:
+        manager.close()
+
+
+def test_worker_discards_messages_from_the_previous_lap() -> None:
+    output = _GatedOutput()
+    events: list[SpeechEvent] = []
+    manager, _ = _manager(output=output, events=events)
+    try:
+        manager.submit(_req("primera"), current_lap=1, now_s=0.0)
+        assert output.wait_plays(1)
+        manager.submit(_req("vieja", lap=1), current_lap=1, now_s=0.0)
+        manager.set_lap(2)
+        output.release()
+        assert manager.wait_idle(2.0)
+        assert [event.outcome for event in events] == [
+            SpeechOutcome.SPOKEN,
+            SpeechOutcome.DISCARDED_STALE,
+        ]
+        assert events[1].error == "lap_changed"
+        assert len(output.plays) == 1
+    finally:
+        manager.close()
+
+
+def test_listening_pauses_non_critical_messages() -> None:
+    output = _GatedOutput()
+    events: list[SpeechEvent] = []
+    manager, _ = _manager(output=output, events=events)
+    try:
+        manager.set_listening(True)
+        manager.submit(_req("aviso", SpeechPriority.STRATEGIC), current_lap=1, now_s=0.0)
+        assert not output.wait_plays(1, timeout=0.05)
+
+        manager.set_listening(False)
+        assert output.wait_plays(1)
+        output.release()
+        assert manager.wait_idle(2.0)
+        assert [event.outcome for event in events] == [SpeechOutcome.SPOKEN]
+    finally:
+        manager.close()
+
+
+def test_listening_keeps_critical_messages() -> None:
+    output = _GatedOutput()
+    events: list[SpeechEvent] = []
+    manager, _ = _manager(output=output, events=events)
+    try:
+        manager.set_listening(True)
+        manager.submit(_req("crítica", SpeechPriority.CRITICAL), current_lap=1, now_s=0.0)
+        assert output.wait_plays(1)
+        output.release()
+        assert manager.wait_idle(2.0)
+        assert [event.outcome for event in events] == [SpeechOutcome.SPOKEN]
+    finally:
+        manager.close()
+
+
+def test_repeat_last_is_an_answer_and_works_muted() -> None:
+    events: list[SpeechEvent] = []
+    manager, _ = _manager(events=events)
+    try:
+        manager.submit(_req("responde", SpeechPriority.STRATEGIC), current_lap=1, now_s=0.0)
+        assert manager.wait_idle(2.0)
+
+        manager.set_muted(True)
+        assert manager.repeat_last() is True
+        assert manager.wait_idle(2.0)
+        assert [event.outcome for event in events] == [
+            SpeechOutcome.SPOKEN,
+            SpeechOutcome.SPOKEN,
+        ]
     finally:
         manager.close()
 

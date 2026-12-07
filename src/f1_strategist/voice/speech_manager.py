@@ -100,15 +100,16 @@ def _rank(request: SpeechRequest) -> int:
     return _PRIORITY_RANK[request.priority]
 
 
-def _drop(
+def _reject(
     pending: Sequence[SpeechRequest],
+    dropped: Sequence[DroppedSpeech],
     request: SpeechRequest,
     outcome: SpeechOutcome,
     reason: str,
 ) -> SpeechDecision:
     return SpeechDecision(
         pending=tuple(pending),
-        dropped=(DroppedSpeech(request, outcome, reason),),
+        dropped=(*dropped, DroppedSpeech(request, outcome, reason)),
     )
 
 
@@ -135,6 +136,32 @@ def _limit(pending: list[SpeechRequest], max_queue: int) -> list[DroppedSpeech]:
     return dropped
 
 
+def _mute_keeps(request: SpeechRequest, policy: SpeechPolicy) -> bool:
+    return {
+        SpeechPriority.CRITICAL: policy.mute_keeps_critical,
+        SpeechPriority.ANSWER: policy.mute_keeps_answers,
+    }.get(request.priority, False)
+
+
+def _expiry_reason(
+    request: SpeechRequest,
+    *,
+    now_s: float,
+    current_lap: int | None,
+    policy: SpeechPolicy,
+) -> str | None:
+    limit_s = (
+        policy.followup_timeout_s
+        if request.priority is SpeechPriority.FOLLOWUP
+        else policy.max_age_s
+    )
+    if now_s - request.created_at > limit_s:
+        return "max_age_s"
+    if current_lap is not None and request.lap != current_lap:
+        return "lap_changed"
+    return None
+
+
 def decide_speech(
     pending: Sequence[SpeechRequest],
     request: SpeechRequest,
@@ -148,8 +175,22 @@ def decide_speech(
     """Decide qué hacer con ``request`` sin reloj, E/S ni hilos.
 
     ``pending`` no se muta. Una solicitud aceptada aparece exactamente una vez
-    en ``pending``; si se rechaza, aparece en ``dropped`` con su motivo.
+    en ``pending``; si se rechaza, aparece en ``dropped`` con su motivo. Las
+    solicitudes de ``pending`` que ya caducaron o que el mudo silencia también
+    pasan a ``dropped``.
     """
+    remaining: list[SpeechRequest] = []
+    dropped: list[DroppedSpeech] = []
+    for current in pending:
+        if muted and not _mute_keeps(current, policy):
+            dropped.append(DroppedSpeech(current, SpeechOutcome.MUTED, "muted"))
+            continue
+        reason = _expiry_reason(current, now_s=now_s, current_lap=current_lap, policy=policy)
+        if reason is not None:
+            dropped.append(DroppedSpeech(current, SpeechOutcome.DISCARDED_STALE, reason))
+            continue
+        remaining.append(current)
+
     enabled = {
         SpeechPriority.CRITICAL: policy.speak_critical,
         SpeechPriority.ANSWER: policy.speak_answers,
@@ -158,38 +199,32 @@ def decide_speech(
         SpeechPriority.INFORMATIONAL: policy.speak_informational,
     }[request.priority]
     if not enabled:
-        return _drop(pending, request, SpeechOutcome.MUTED, "priority_disabled")
+        return _reject(remaining, dropped, request, SpeechOutcome.MUTED, "priority_disabled")
 
-    if muted:
-        keeps = {
-            SpeechPriority.CRITICAL: policy.mute_keeps_critical,
-            SpeechPriority.ANSWER: policy.mute_keeps_answers,
-        }.get(request.priority, False)
-        if not keeps:
-            return _drop(pending, request, SpeechOutcome.MUTED, "muted")
+    if muted and not _mute_keeps(request, policy):
+        return _reject(remaining, dropped, request, SpeechOutcome.MUTED, "muted")
 
-    age_limit_s = (
-        policy.followup_timeout_s
-        if request.priority is SpeechPriority.FOLLOWUP
-        else policy.max_age_s
-    )
-    if now_s - request.created_at > age_limit_s:
-        return _drop(pending, request, SpeechOutcome.DISCARDED_STALE, "max_age_s")
-    if current_lap is not None and request.lap != current_lap:
-        return _drop(pending, request, SpeechOutcome.DISCARDED_STALE, "lap_changed")
+    reason = _expiry_reason(request, now_s=now_s, current_lap=current_lap, policy=policy)
+    if reason is not None:
+        return _reject(remaining, dropped, request, SpeechOutcome.DISCARDED_STALE, reason)
 
-    for record in recent:
-        if (
-            record.spoken_text == request.spoken_text
-            and now_s - record.spoken_at_s <= policy.duplicate_window_s
-        ):
-            return _drop(pending, request, SpeechOutcome.DISCARDED_DUPLICATE, "duplicate")
+    if request.priority not in (SpeechPriority.CRITICAL, SpeechPriority.ANSWER):
+        for record in recent:
+            if (
+                record.spoken_text == request.spoken_text
+                and now_s - record.spoken_at_s <= policy.duplicate_window_s
+            ):
+                return _reject(
+                    remaining,
+                    dropped,
+                    request,
+                    SpeechOutcome.DISCARDED_DUPLICATE,
+                    "duplicate",
+                )
 
-    if request.priority is SpeechPriority.INFORMATIONAL and pending:
-        return _drop(pending, request, SpeechOutcome.DISCARDED_STALE, "queue_busy")
+    if request.priority is SpeechPriority.INFORMATIONAL and remaining:
+        return _reject(remaining, dropped, request, SpeechOutcome.DISCARDED_STALE, "queue_busy")
 
-    remaining = list(pending)
-    dropped: list[DroppedSpeech] = []
     if request.priority is SpeechPriority.STRATEGIC and request.source_id is not None:
         kept: list[SpeechRequest] = []
         for current in remaining:
@@ -263,6 +298,9 @@ class SpeechManager:
         self._recent: list[SpokenRecord] = []
         self._last_spoken: SpeechRequest | None = None
         self._repeat_seq = 0
+        self._last_lap: int | None = None
+        self._listening = False
+        self._interrupt_reason: str | None = None
         self._state = VoiceState.DISABLED
         self._muted = False
         self._volume = cfg.volume
@@ -290,6 +328,7 @@ class SpeechManager:
                 return
             self._closed = True
             if self._cancel is not None:
+                self._interrupt_reason = "closed"
                 self._cancel.set()
             pending = self._pending
             self._pending = []
@@ -331,12 +370,15 @@ class SpeechManager:
         now = self._clock() if now_s is None else now_s
         with self._cond:
             self._ensure_started_locked()
+            if current_lap is not None:
+                self._last_lap = current_lap
+            lap = current_lap if current_lap is not None else self._last_lap
             recent = () if allow_duplicate else tuple(self._recent)
             decision = decide_speech(
                 self._pending,
                 request,
                 now_s=now,
-                current_lap=current_lap,
+                current_lap=lap,
                 policy=self._policy,
                 muted=self._muted,
                 recent=recent,
@@ -350,6 +392,7 @@ class SpeechManager:
                 self._idle.clear()
             cancel = self._cancel
             if decision.interrupt and cancel is not None:
+                self._interrupt_reason = "critical"
                 cancel.set()
                 try:
                     self._output.stop()
@@ -369,6 +412,7 @@ class SpeechManager:
         with self._cond:
             if self._speaking is None or self._cancel is None:
                 return
+            self._interrupt_reason = reason
             self._cancel.set()
             try:
                 self._output.stop()
@@ -376,8 +420,42 @@ class SpeechManager:
                 self._error = _error_text(exc)
 
     def set_muted(self, muted: bool) -> None:
+        silenced: list[SpeechEvent] = []
         with self._cond:
             self._muted = bool(muted)
+            if self._muted:
+                kept: list[SpeechRequest] = []
+                for request in self._pending:
+                    if _mute_keeps(request, self._policy):
+                        kept.append(request)
+                        continue
+                    self._counters[str(SpeechOutcome.MUTED)] = (
+                        self._counters.get(str(SpeechOutcome.MUTED), 0) + 1
+                    )
+                    silenced.append(
+                        SpeechEvent(
+                            speech_id=request.speech_id,
+                            outcome=SpeechOutcome.MUTED,
+                            error="muted",
+                        )
+                    )
+                self._pending = kept
+            self._cond.notify_all()
+        for event in silenced:
+            self._emit(event)
+
+    def set_lap(self, lap: int) -> None:
+        if isinstance(lap, bool) or not isinstance(lap, int) or lap < 0:
+            raise ValueError("lap debe ser un entero mayor o igual que 0")
+        with self._cond:
+            self._last_lap = lap
+            self._cond.notify_all()
+
+    def set_listening(self, listening: bool) -> None:
+        """Pausa los mensajes no críticos mientras el micrófono escucha."""
+        with self._cond:
+            self._listening = bool(listening)
+            self._cond.notify_all()
 
     def set_volume(self, volume: float) -> None:
         if isinstance(volume, bool) or not isinstance(volume, (int, float)):
@@ -404,7 +482,7 @@ class SpeechManager:
                 speech_id=f"{last.speech_id}#repeat{self._repeat_seq}",
                 text=last.text,
                 spoken_text=last.spoken_text,
-                priority=last.priority,
+                priority=SpeechPriority.ANSWER,
                 lap=last.lap,
                 created_at=self._clock(),
                 source_id=last.source_id,
@@ -435,8 +513,12 @@ class SpeechManager:
 
     def _worker(self) -> None:
         while True:
+            stale: SpeechEvent | None = None
+            cancel: threading.Event | None = None
+            volume = self._volume
+            rate = self._rate
             with self._cond:
-                while not self._pending and not self._closed:
+                while not self._closed and self._waiting_for_turn_locked():
                     self._idle.set()
                     self._cond.wait()
                 if self._closed:
@@ -444,13 +526,24 @@ class SpeechManager:
                     return
                 self._idle.clear()
                 request = self._pending.pop(0)
-                self._speaking = request
-                cancel = threading.Event()
-                self._cancel = cancel
-                self._state = VoiceState.SPEAKING
-                volume = self._volume
-                rate = self._rate
+                discard = self._discard_reason_locked(request, self._clock())
+                if discard is not None:
+                    outcome, reason = discard
+                    self._counters[str(outcome)] = self._counters.get(str(outcome), 0) + 1
+                    stale = SpeechEvent(speech_id=request.speech_id, outcome=outcome, error=reason)
+                else:
+                    self._speaking = request
+                    cancel = threading.Event()
+                    self._cancel = cancel
+                    self._state = VoiceState.SPEAKING
+                    volume = self._volume
+                    rate = self._rate
 
+            if stale is not None:
+                self._emit(stale)
+                continue
+
+            assert cancel is not None
             started_at = self._clock()
             outcome, error, first_audio_s = self._synthesize_and_play(
                 request, cancel=cancel, volume=volume, rate=rate
@@ -458,6 +551,9 @@ class SpeechManager:
             total_s = max(0.0, self._clock() - started_at)
 
             with self._cond:
+                if outcome is SpeechOutcome.INTERRUPTED:
+                    error = self._interrupt_reason
+                self._interrupt_reason = None
                 self._speaking = None
                 self._cancel = None
                 self._state = VoiceState.DISABLED if self._closed else VoiceState.IDLE
@@ -481,6 +577,23 @@ class SpeechManager:
             with self._cond:
                 if not self._pending and not self._closed:
                     self._idle.set()
+
+    def _waiting_for_turn_locked(self) -> bool:
+        if not self._pending:
+            return True
+        return self._listening and self._pending[0].priority is not SpeechPriority.CRITICAL
+
+    def _discard_reason_locked(
+        self, request: SpeechRequest, now_s: float
+    ) -> tuple[SpeechOutcome, str] | None:
+        if self._muted and not _mute_keeps(request, self._policy):
+            return SpeechOutcome.MUTED, "muted"
+        reason = _expiry_reason(
+            request, now_s=now_s, current_lap=self._last_lap, policy=self._policy
+        )
+        if reason is not None:
+            return SpeechOutcome.DISCARDED_STALE, reason
+        return None
 
     def _synthesize_and_play(
         self,

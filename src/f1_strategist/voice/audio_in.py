@@ -48,12 +48,37 @@ def _load_sounddevice() -> Any:
         ) from exc
 
 
+def _default_input_index(default: Any) -> int | None:
+    """``sounddevice`` devuelve ``_InputOutputPair``, no una tupla normal."""
+    try:
+        value = default[0]
+    except (TypeError, IndexError, KeyError):
+        return None
+    return value if isinstance(value, int) else None
+
+
+def _resolve_input_device(requested: str | None, devices: tuple[InputDevice, ...]) -> int | None:
+    """Acepta el índice numérico o el nombre exacto del micrófono."""
+    if requested is None:
+        return None
+    try:
+        index = int(requested)
+    except ValueError:
+        index = None
+    if index is not None and any(device.index == index for device in devices):
+        return index
+    for device in devices:
+        if requested == device.name:
+            return device.index
+    raise VoiceError(f"Micrófono no encontrado: {requested!r}")
+
+
 def list_input_devices() -> tuple[InputDevice, ...]:
     """Enumera los dispositivos con canales de entrada."""
     sounddevice = _load_sounddevice()
     try:
         devices = sounddevice.query_devices()
-        default_index = sounddevice.default.device[0]
+        default_index = _default_input_index(sounddevice.default.device)
     except Exception as exc:
         raise VoiceError(f"No se pudieron enumerar los micrófonos: {exc}") from exc
     found: list[InputDevice] = []
@@ -94,11 +119,15 @@ class MicCapture:
     def record_until(self, stop: threading.Event) -> AudioChunk:
         """Graba desde ahora hasta ``stop`` más el colchón y el tope duro."""
         sounddevice = _load_sounddevice()
+        device = _resolve_input_device(
+            self._cfg.input_device,
+            list_input_devices() if self._cfg.input_device is not None else (),
+        )
         try:
             with sounddevice.RawInputStream(
                 samplerate=self._sample_rate_hz,
                 blocksize=self._frames_per_block,
-                device=self._cfg.input_device,
+                device=device,
                 channels=1,
                 dtype="int16",
             ) as stream:
@@ -143,6 +172,7 @@ class FakeMic:
         self._now_s = 0.0
         self._clock = clock if clock is not None else self._next_time
         self._phase = 0.0
+        self._sample_index = 0
 
     def record_until(self, stop: threading.Event) -> AudioChunk:
         return _record(
@@ -162,7 +192,12 @@ class FakeMic:
         samples: array.array[int] = array.array("h")
         step = 2 * math.pi * self._tone_hz / self._sample_rate_hz
         for index in range(self._frames_per_block):
-            samples.append(int(self._amplitude * math.sin(self._phase + step * index)))
+            position = self._sample_index + index
+            envelope = 0.2 + 0.8 * (
+                0.5 + 0.5 * math.sin(2 * math.pi * 8 * position / self._sample_rate_hz)
+            )
+            samples.append(int(self._amplitude * envelope * math.sin(self._phase + step * index)))
+        self._sample_index += self._frames_per_block
         self._phase = (self._phase + step * self._frames_per_block) % (2 * math.pi)
         if sys.byteorder != "little":
             samples.byteswap()

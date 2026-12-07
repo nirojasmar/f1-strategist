@@ -118,3 +118,24 @@ def test_list_input_devices_reports_query_failure(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(audio_in, "_load_sounddevice", lambda: _Broken())
     with pytest.raises(VoiceError, match="No se pudieron enumerar"):
         list_input_devices()
+
+
+def test_numeric_input_device_is_resolved_by_index() -> None:
+    devices = (
+        InputDevice(0, "Altavoces", 0),
+        InputDevice(1, "Auriculares", 1, default=True),
+    )
+    assert audio_in._resolve_input_device(None, devices) is None
+    assert audio_in._resolve_input_device("1", devices) == 1
+    assert audio_in._resolve_input_device("Auriculares", devices) == 1
+    with pytest.raises(VoiceError, match="Micrófono no encontrado"):
+        audio_in._resolve_input_device("9", devices)
+
+
+def test_default_input_index_supports_sounddevice_pair() -> None:
+    class _Pair:
+        def __getitem__(self, index: int) -> int:
+            return (1, 3)[index]
+
+    assert audio_in._default_input_index(_Pair()) == 1
+    assert audio_in._default_input_index(None) is None

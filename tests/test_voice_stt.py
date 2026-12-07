@@ -6,6 +6,7 @@ import importlib.util
 import math
 import os
 from array import array
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,7 +32,12 @@ def _pcm(duration_s: float, *, amplitude: float = 0.0, frequency_hz: int = 440) 
     samples = array(
         "h",
         (
-            round(32767 * amplitude * math.sin(2 * math.pi * frequency_hz * i / SAMPLE_RATE))
+            round(
+                32767
+                * amplitude
+                * (0.2 + 0.8 * (0.5 + 0.5 * math.sin(2 * math.pi * 8 * i / SAMPLE_RATE)))
+                * math.sin(2 * math.pi * frequency_hz * i / SAMPLE_RATE)
+            )
             for i in range(count)
         ),
     )
@@ -110,6 +116,20 @@ class TestVoiceActivityDetector:
     def test_stationary_noise_has_no_speech(self) -> None:
         noise = _chunk(_noise(0.6))
         assert VoiceActivityDetector().trim(noise) is None
+
+    def test_loud_stationary_noise_has_no_speech(self) -> None:
+        noise = _chunk(_noise(0.6, amplitude=0.12))
+        assert VoiceActivityDetector().trim(noise) is None
+
+    def test_short_pauses_do_not_split_the_phrase(self) -> None:
+        word = _pcm(0.1, amplitude=0.4)
+        gap = _pcm(0.04)
+        audio = _chunk(word + gap + word + gap + word)
+
+        trimmed = VoiceActivityDetector().trim(audio)
+
+        assert trimmed is not None
+        assert trimmed.duration_s > 0.3
 
     def test_short_blip_is_not_speech(self) -> None:
         blip = _chunk(_pcm(0.05, amplitude=0.8))
@@ -239,6 +259,56 @@ class TestWhisperAdapter:
         assert recognizer.loaded is True
         recognizer.unload()
         assert recognizer.loaded is False
+
+    def test_no_speech_threshold_and_16khz_are_applied(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict[str, object] = {}
+
+        class _FakeWhisper:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                pass
+
+            def transcribe(self, samples: object, **options: object) -> tuple[list, None]:
+                captured["samples"] = samples
+                captured["options"] = options
+                return [], None
+
+        def fake_pcm(audio: AudioChunk, *, target_rate_hz: int | None = None) -> object:
+            captured["target_rate_hz"] = target_rate_hz
+            return [0.0]
+
+        monkeypatch.setattr(
+            stt.importlib,
+            "import_module",
+            lambda name: SimpleNamespace(WhisperModel=_FakeWhisper),
+        )
+        monkeypatch.setattr(stt, "_pcm_float32", fake_pcm)
+        recognizer = WhisperCpuRecognizer(no_speech_threshold=0.4)
+
+        utterance = recognizer.transcribe(_tone(0.5))
+
+        options = captured["options"]
+        assert isinstance(options, dict)
+        assert options["no_speech_threshold"] == 0.4
+        assert captured["target_rate_hz"] == 16_000
+        assert utterance.text == ""
+        assert utterance.confidence == 0.0
+
+    def test_no_speech_threshold_is_validated(self) -> None:
+        with pytest.raises(ValueError, match="no_speech_threshold"):
+            WhisperCpuRecognizer(no_speech_threshold=1.5)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("numpy") is None, reason="requiere numpy")
+def test_pcm_float32_resamples_to_16khz() -> None:
+    pcm = _pcm(0.5, amplitude=0.4)
+    chunk = AudioChunk(pcm, 8_000, len(pcm) / 2 / 8_000)
+
+    samples = stt._pcm_float32(chunk, target_rate_hz=16_000)
+
+    frames = len(pcm) // 2
+    assert len(samples) == round(frames * 16_000 / 8_000)
 
 
 def _real_engine_available() -> bool:
