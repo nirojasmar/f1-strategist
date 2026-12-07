@@ -82,13 +82,14 @@ def _ts_type(schema: dict[str, Any]) -> str:
         return _array(_ts_type(schema.get("items", {})))
     if kind == "object" or "properties" in schema or "additionalProperties" in schema:
         return _inline_object(schema)
+    scalar = kind if isinstance(kind, str) else ""
     return {
         "string": "string",
         "integer": "number",
         "number": "number",
         "boolean": "boolean",
         "null": "null",
-    }.get(kind, "unknown")
+    }.get(scalar, "unknown")
 
 
 def _declaration(name: str, schema: dict[str, Any]) -> str:

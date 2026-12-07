@@ -104,7 +104,9 @@ describe("StreamClient", () => {
     const { client, sockets } = setup({ token: "secreto" });
     client.start();
     expect(sockets).toHaveLength(1);
-    expect(sockets[0].url).toBe("ws://api.test/api/v1/stream?token=secreto");
+    expect(sockets[0].url).toBe(
+      `ws://api.test/api/v1/stream?contract_version=${CONTRACT_VERSION}&token=secreto`,
+    );
   });
 
   it("aplica snapshot, mensajes y eventos", () => {
@@ -183,6 +185,8 @@ describe("StreamClient", () => {
     vi.useFakeTimers();
     const { client, sockets } = setup();
     client.start();
+    sockets[0].open();
+    sockets[0].message({ contract_version: CONTRACT_VERSION, seq: 1 });
     sockets[0].serverClose();
 
     vi.advanceTimersByTime(99);
@@ -190,8 +194,10 @@ describe("StreamClient", () => {
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(2);
 
+    sockets[1].open();
+    sockets[1].message({ contract_version: CONTRACT_VERSION, seq: 1 });
     sockets[1].serverClose();
-    vi.advanceTimersByTime(199);
+    vi.advanceTimersByTime(99);
     expect(sockets).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(3);
@@ -223,6 +229,91 @@ describe("StreamClient", () => {
 
     await vi.waitFor(() => expect(client.getState().status).toBe("unauthorized"));
     expect(client.getState().error).toContain("Token");
+  });
+
+  it("aplica el snapshot del delta inicial sin pedir resync", () => {
+    const { client, sockets, fetchMock } = setup();
+    client.start();
+    sockets[0].open();
+    sockets[0].message({ contract_version: CONTRACT_VERSION, seq: 1, snapshot });
+
+    expect(client.getState().snapshot?.connection?.received).toBe(3);
+    expect(client.getState().seq).toBe(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("acepta un snapshot en un delta aunque haya salto de seq", () => {
+    const { client, sockets, fetchMock } = setup();
+    client.start();
+    sockets[0].open();
+    sockets[0].message({ contract_version: CONTRACT_VERSION, seq: 1, snapshot });
+    sockets[0].message({ contract_version: CONTRACT_VERSION, seq: 5, snapshot });
+
+    expect(client.getState().seq).toBe(5);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("no pierde respuestas ni reordena el feed con los ticks de snapshot", () => {
+    const { client, sockets } = setup();
+    client.start();
+    sockets[0].open();
+    sockets[0].message(snapshot);
+    sockets[0].message({
+      contract_version: CONTRACT_VERSION,
+      seq: 1,
+      agent_message: { message_id: "m1", text: "Safety car" },
+    });
+    sockets[0].message({
+      contract_version: CONTRACT_VERSION,
+      seq: 2,
+      pilot_answer: { query_id: "q1", text: "Vas tercero.", latency_s: 1 },
+    });
+    sockets[0].message({ contract_version: CONTRACT_VERSION, seq: 3, snapshot });
+
+    expect(client.getState().feed.map((entry) => entry.text)).toEqual([
+      "Vas tercero.",
+      "Safety car",
+      "Box this lap",
+    ]);
+  });
+
+  it("conserva el error de comando al aplicar un snapshot", () => {
+    const { client, sockets } = setup();
+    client.start();
+    sockets[0].open();
+    sockets[0].message(snapshot);
+    sockets[0].message({
+      contract_version: CONTRACT_VERSION,
+      seq: 1,
+      error: { code: "core_unavailable", message_key: "api.core_unavailable" },
+    });
+    sockets[0].message({ contract_version: CONTRACT_VERSION, seq: 2, snapshot });
+
+    expect(client.getState().error).toBe("core_unavailable");
+  });
+
+  it("detecta un 401 en el handshake y no reconecta", async () => {
+    const { client, sockets, fetchMock } = setup();
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "no" }, 401));
+    client.start();
+    sockets[0].serverClose();
+
+    await vi.waitFor(() => expect(client.getState().status).toBe("unauthorized"));
+    expect(fetchMock.mock.calls[0][0]).toBe("http://api.test/api/v1/health");
+    const state = client.getState();
+    expect(state.error).toContain("Token");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("marca incompatible si el health del handshake no coincide", async () => {
+    const { client, sockets, fetchMock } = setup();
+    fetchMock.mockResolvedValue(jsonResponse({ contract_version: "2.0.0" }));
+    client.start();
+    sockets[0].serverClose();
+
+    await vi.waitFor(() => expect(client.getState().status).toBe("incompatible"));
+    expect(client.getState().error).toContain("2.0.0");
+    expect(sockets).toHaveLength(1);
   });
 
   it("empieza en estado inicial", () => {
