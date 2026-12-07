@@ -321,8 +321,6 @@ def _evaluate_case(
         repeat_rules.append("noise")
     if utterance.confidence < voice_cfg.min_stt_confidence:
         repeat_rules.append("low_confidence")
-    if sample is not None and sample.partial:
-        repeat_rules.append("partial_audio")
 
     expected_repeat = case.expected_repeat or (sample is not None and sample.partial)
     actual_repeat = bool(repeat_rules)
@@ -503,6 +501,10 @@ def _read_wav(path: Path) -> AudioChunk:
                 raise ValueError(f"El audio debe ser PCM16: {path}")
             channels = handle.getnchannels()
             sample_rate = handle.getframerate()
+            if channels <= 0:
+                raise ValueError(f"El audio WAV no tiene canales: {path}")
+            if sample_rate <= 0:
+                raise ValueError(f"El audio WAV no tiene frecuencia de muestreo: {path}")
             frames = handle.readframes(handle.getnframes())
     except (wave.Error, EOFError) as exc:
         raise ValueError(f"No se pudo leer el audio WAV {path}: {exc}") from exc

@@ -124,6 +124,9 @@ from .trim import trim_capture
 from .voice.bench import run_benchmark as run_voice_benchmark
 from .voice.bench import run_check as run_voice_check
 from .voice.evaluation import run_voice_evaluation, voice_evaluation_json
+from .voice.stt import WhisperCpuRecognizer
+from .voice.tts import create_synthesizer
+from .voice.types import VoiceError
 from .weekend_profile import WeekendProfile
 from .weekend_provider import profiles_for_capture, resolve_weekend_profile
 
@@ -659,6 +662,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="directorio con manifest.json de transcripciones o audios sintéticos",
     )
+    voice_eval.add_argument("--fake", action="store_true", help="usa dobles, sin audio ni modelos")
     voice_eval.add_argument("--config", type=Path, help="archivo TOML de configuración")
     voice_eval.add_argument(
         "--json",
@@ -2955,8 +2959,6 @@ def _cmd_pilot(args: argparse.Namespace, console: Console, err: Console) -> int:
 
 
 def _cmd_voice(args: argparse.Namespace, console: Console, err: Console) -> int:
-    if args.voice_command is None:
-        return _cmd_pending_group(args, console, err)
     if args.voice_command in ("check", "bench"):
         json_path: Path | None = getattr(args, "json", None)
         if json_path is not None and args.config is not None and _same_file(json_path, args.config):
@@ -2970,11 +2972,10 @@ def _cmd_voice(args: argparse.Namespace, console: Console, err: Console) -> int:
         report = run_voice_benchmark(config, runs=args.runs, note=args.note, fake=args.fake)
         output = report_json(report)
         if json_path is not None:
+            json_path.parent.mkdir(parents=True, exist_ok=True)
             with json_path.open("w", encoding="utf-8", newline="") as handle:
                 handle.write(output)
         console.print(output, markup=False, end="")
-        return 0
-    if args.voice_command != "eval":
         return 0
     cfg = load_config(args.config)
     out_path: Path | None = args.json
@@ -2986,7 +2987,30 @@ def _cmd_voice(args: argparse.Namespace, console: Console, err: Console) -> int:
             raise ValueError("El informe no puede escribirse dentro del conjunto de evaluación.")
 
     dataset = load_pilot_dataset(DEFAULT_PILOT_DATASET)
-    report = run_voice_evaluation(dataset, dataset_dir=dataset_dir, config=cfg.voice)
+    if args.fake or cfg.voice.stt_engine == "fake":
+        report = run_voice_evaluation(dataset, dataset_dir=dataset_dir, config=cfg.voice)
+    else:
+        try:
+            synthesizer = create_synthesizer(
+                cfg.voice.tts_engine,
+                voice=cfg.voice.tts_voice,
+                language=cfg.voice.language,
+            )
+            recognizer = WhisperCpuRecognizer(
+                model_size=cfg.voice.stt_model or "small",
+                language=cfg.voice.language,
+                max_audio_s=cfg.voice.max_utterance_s,
+                no_speech_threshold=cfg.voice.no_speech_threshold,
+            )
+        except Exception as exc:  # noqa: BLE001 - se informa como error de voz
+            raise VoiceError(f"No se pudieron cargar los motores de voz: {exc}") from exc
+        report = run_voice_evaluation(
+            dataset,
+            dataset_dir=dataset_dir,
+            config=cfg.voice,
+            synthesizer=synthesizer,
+            recognizer=recognizer,
+        )
     output = voice_evaluation_json(report)
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3062,7 +3086,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     try:
         return handlers[args.command](args, console, err)
-    except (ConfigError, CaptureError, StoreError, ValueError) as exc:
+    except (ConfigError, CaptureError, StoreError, ValueError, VoiceError) as exc:
         err.print(f"[red]Error:[/] {exc}")
         return 2
     except OSError as exc:
