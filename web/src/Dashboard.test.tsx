@@ -16,6 +16,7 @@ const snapshot: Snapshot = {
     dropped_queue_full: 3,
     capture_packets: 9,
     consumer_errors: 0,
+    last_packet_age_s: 2,
     sources: { "192.168.1.5": 120 },
   },
   session: {

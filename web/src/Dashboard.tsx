@@ -57,8 +57,11 @@ export function Dashboard({ state, token, now, onTokenChange, onAsk, onSetMute }
   const { snapshot } = state;
   const connection = snapshot?.connection;
   const sources = Object.entries(connection?.sources ?? {});
-  const ageSeconds =
-    state.lastMessageAt === null ? null : Math.max(0, (now - state.lastMessageAt) / 1000);
+  const ageSeconds = connection
+    ? (connection.last_packet_age_s ?? null)
+    : state.lastMessageAt === null
+      ? null
+      : Math.max(0, (now - state.lastMessageAt) / 1000);
 
   return (
     <div className="app">
@@ -80,6 +83,11 @@ export function Dashboard({ state, token, now, onTokenChange, onAsk, onSetMute }
       {state.status === "unauthorized" && (
         <p className="alert" role="alert">
           Acceso denegado. Introduce el token de la API para continuar.
+        </p>
+      )}
+      {state.status !== "incompatible" && state.status !== "unauthorized" && state.error && (
+        <p className="alert" role="alert">
+          {state.error}
         </p>
       )}
 
@@ -108,7 +116,7 @@ export function Dashboard({ state, token, now, onTokenChange, onAsk, onSetMute }
             <Field label="Errores consumidor">{connection?.consumer_errors ?? 0}</Field>
           </dl>
           {connection?.receiver_error && <p className="error">{connection.receiver_error}</p>}
-          <TokenField token={token} onTokenChange={onTokenChange} />
+          <TokenField key={token} token={token} onTokenChange={onTokenChange} />
         </Panel>
 
         <Panel title="Carrera">
@@ -374,7 +382,7 @@ function VoicePanel({ state, onSetMute }: { state: StreamState; onSetMute: (mute
         <Field label="Modelo">{llm?.model ?? "—"}</Field>
         <Field label="Latencia LLM">{formatNumber(llm?.latency_s, 2, "s")}</Field>
       </dl>
-      <button type="button" onClick={() => onSetMute(!muted)}>
+      <button type="button" disabled={state.status !== "open"} onClick={() => onSetMute(!muted)}>
         {muted ? "Reactivar voz" : "Silenciar voz"}
       </button>
       {voice?.error && <p className="error">{voice.error}</p>}

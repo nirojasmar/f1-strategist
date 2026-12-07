@@ -58,6 +58,7 @@ export interface ConnectionState {
   consumer_errors?: number;
   dropped_queue_full?: number;
   invalid?: number;
+  last_packet_age_s?: number | null;
   received?: number;
   receiver_error?: string | null;
   rejected_source?: number;
@@ -112,7 +113,7 @@ export interface EventsState {
 
 export interface FactEntry {
   name: string;
-  value?: number | string | null;
+  value?: boolean | number | string | null;
 }
 
 export interface KeyMetrics {

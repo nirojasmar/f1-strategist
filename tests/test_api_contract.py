@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
@@ -15,11 +16,14 @@ from pydantic import TypeAdapter, ValidationError
 from f1_strategist.agent.types import AgentMessage, AgentSnapshot, MessageSource
 from f1_strategist.api.contract import (
     CONTRACT_VERSION,
+    AnswerState,
     Command,
     ContractVersionError,
     Delta,
+    FactEntry,
     Snapshot,
     StreamMessage,
+    answer_from_pilot,
     check_contract_version,
     export_schema,
     snapshot_from_session,
@@ -27,7 +31,7 @@ from f1_strategist.api.contract import (
 from f1_strategist.events.types import EventPhase, EventPriority, EventSignal, EventsSnapshot
 from f1_strategist.metrics.engine import MetricsSnapshot
 from f1_strategist.metrics.types import Metric, Quality, Window
-from f1_strategist.pilot.types import PilotSnapshot
+from f1_strategist.pilot.types import AnswerKind, Intent, PilotAnswer, PilotSnapshot
 from f1_strategist.ports import SessionPort
 from f1_strategist.race_state import CarSnapshot, RaceSessionSnapshot, RaceStateSnapshot
 from f1_strategist.receiver import StatsSnapshot
@@ -156,6 +160,51 @@ def test_contract_version_rejects_other_major(version: str) -> None:
 def test_contract_version_rejects_malformed(version: str) -> None:
     with pytest.raises(ContractVersionError, match="MAJOR.MINOR.PATCH"):
         check_contract_version(version)
+
+
+def test_answer_params_are_plain_json() -> None:
+    params = MappingProxyType(
+        {
+            "nested": MappingProxyType({"value": 1}),
+            "items": [MappingProxyType({"flag": True})],
+        }
+    )
+    state = AnswerState.model_validate({"query_id": "q1", "params": params})
+    assert state.params == {"nested": {"value": 1}, "items": [{"flag": True}]}
+    assert json.loads(state.model_dump_json())["params"] == state.params
+
+
+def test_fact_entry_preserves_booleans() -> None:
+    assert FactEntry(name="flag", value=True).value is True
+    assert FactEntry(name="flag", value=False).value is False
+    assert '"value":true' in FactEntry(name="flag", value=True).model_dump_json()
+
+
+def test_answer_from_pilot_projects_nested_params() -> None:
+    answer = PilotAnswer(
+        query_id="q1",
+        intent=Intent.ASK_STRATEGY,
+        kind=AnswerKind.ANSWER,
+        text="Vas tercero.",
+        message_key="pilot.answer",
+        params=MappingProxyType({"nested": MappingProxyType({"value": 2})}),
+        latency_s=0.5,
+    )
+    state = answer_from_pilot(answer)
+    assert state.query_id == "q1"
+    assert state.params == {"nested": {"value": 2}}
+    json.loads(state.model_dump_json())
+
+
+def test_connection_last_packet_age_is_computed_from_now() -> None:
+    class PacketPort(_Port):
+        def snapshot(self) -> StatsSnapshot:
+            return StatsSnapshot(started_monotonic=0.0, received=10, last_packet_monotonic=5.0)
+
+    port = PacketPort()
+    assert snapshot_from_session(port, now=7.5).connection.last_packet_age_s == 2.5
+    assert snapshot_from_session(port, now=4.0).connection.last_packet_age_s == 0.0
+    assert snapshot_from_session(port).connection.last_packet_age_s is None
 
 
 def test_snapshot_carries_contract_version() -> None:

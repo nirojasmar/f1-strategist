@@ -303,6 +303,18 @@
           "title": "Invalid",
           "type": "integer"
         },
+        "last_packet_age_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Packet Age S"
+        },
         "received": {
           "default": 0,
           "title": "Received",
@@ -615,6 +627,9 @@
         },
         "value": {
           "anyOf": [
+            {
+              "type": "boolean"
+            },
             {
               "type": "number"
             },
@@ -1915,7 +1930,7 @@
       "additionalProperties": false,
       "properties": {
         "action": {
-          "default": "no_change",
+          "default": "NO_CHANGE",
           "title": "Action",
           "type": "string"
         },

@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from f1_strategist.ports import SessionPort
+
+if TYPE_CHECKING:
+    from f1_strategist.pilot.types import PilotAnswer
 
 CONTRACT_VERSION = "1.0.0"
 _CONTRACT_MAJOR = 1
@@ -33,10 +36,27 @@ def check_contract_version(version: str) -> str:
     major = int(parts[0])
     if major != _CONTRACT_MAJOR:
         raise ContractVersionError(
-            f"contract_version {version!r} is incompatible; "
-            f"expected major version {_CONTRACT_MAJOR}"
+            f"contract_version {version!r} es incompatible; "
+            f"se espera la versión mayor {_CONTRACT_MAJOR}"
         )
     return version
+
+
+def _plain_json(value: Any) -> Any:
+    """Convierte mapas inmutables anidados en valores JSON planos."""
+    if isinstance(value, Mapping):
+        return {str(key): _plain_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_plain_json(item) for item in value]
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    return str(value)
+
+
+def _plain_params(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): _plain_json(item) for key, item in value.items()}
 
 
 class _Model(BaseModel):
@@ -66,6 +86,7 @@ class ConnectionState(_Model):
     rejected_sources: dict[str, int] = Field(default_factory=dict)
     capture_packets: int = 0
     capture_bytes: int = 0
+    last_packet_age_s: float | None = None
 
 
 class SessionState(_Model):
@@ -159,7 +180,7 @@ class StrategyEvaluationState(_Model):
     lap: int = 0
     laps_remaining: float | None = None
     baseline: str = ""
-    action: str = "no_change"
+    action: str = "NO_CHANGE"
     recommendation_key: str = ""
     pit_lap: int | None = None
     compound: str | None = None
@@ -184,7 +205,8 @@ class StrategyState(_Model):
 
 class FactEntry(_Model):
     name: str
-    value: float | int | str | None = None
+    # StrictBool evita que ``True``/``False`` se conviertan en números.
+    value: StrictBool | float | int | str | None = None
 
 
 class ActiveEvent(_Model):
@@ -262,6 +284,11 @@ class AnswerState(_Model):
     stale: bool = False
     latency_s: float | None = None
     followup_pending: bool = False
+
+    @field_validator("params", mode="before")
+    @classmethod
+    def _params_to_plain_json(cls, value: Any) -> dict[str, Any]:
+        return _plain_params(value)
 
 
 class DriverOption(_Model):
@@ -488,8 +515,14 @@ def _as_dict(value: Mapping[str, int]) -> dict[str, int]:
     return {str(key): int(count) for key, count in value.items()}
 
 
-def _connection(port: SessionPort, stats: Any) -> ConnectionState:
+def _connection(port: SessionPort, stats: Any, now: float | None) -> ConnectionState:
     capture_path = _attr(port, "capture_path")
+    last_packet = _attr(stats, "last_packet_monotonic")
+    age = (
+        max(0.0, now - float(last_packet))
+        if now is not None and isinstance(last_packet, (int, float))
+        else None
+    )
     return ConnectionState(
         bound_port=int(_attr(port, "bound_port", 0) or 0),
         receiver_error=_attr(port, "receiver_error"),
@@ -504,6 +537,7 @@ def _connection(port: SessionPort, stats: Any) -> ConnectionState:
         rejected_sources=_as_dict(_map(stats, "rejected_sources")),
         capture_packets=_attr(stats, "capture_packets", 0),
         capture_bytes=_attr(stats, "capture_bytes", 0),
+        last_packet_age_s=age,
     )
 
 
@@ -640,7 +674,7 @@ def _strategy(strategy: Any) -> StrategyState:
             lap=_attr(evaluation, "lap", 0),
             laps_remaining=_attr(evaluation, "laps_remaining"),
             baseline=_attr(evaluation, "baseline", ""),
-            action=str(getattr(_attr(recommendation, "action"), "value", "no_change")),
+            action=str(getattr(_attr(recommendation, "action"), "value", "NO_CHANGE")),
             recommendation_key=_attr(recommendation, "key", ""),
             pit_lap=_attr(recommendation, "pit_lap"),
             compound=_attr(recommendation, "compound"),
@@ -753,7 +787,7 @@ def _answer(answer: Any) -> AnswerState:
         kind=str(getattr(_attr(answer, "kind"), "value", "unknown")),
         text=_attr(answer, "text", ""),
         message_key=_attr(answer, "message_key", ""),
-        params=dict(parameters) if isinstance(parameters, Mapping) else {},
+        params=_plain_params(parameters),
         quality=(str(getattr(quality, "value", quality)) if quality is not None else None),
         facts=tuple(
             FactEntry(name=_attr(fact, "name", ""), value=_attr(fact, "value"))
@@ -764,6 +798,11 @@ def _answer(answer: Any) -> AnswerState:
         latency_s=_attr(answer, "latency_s"),
         followup_pending=bool(_attr(answer, "followup_pending", False)),
     )
+
+
+def answer_from_pilot(answer: PilotAnswer) -> AnswerState:
+    """Proyecta una respuesta del piloto al contrato público."""
+    return _answer(answer)
 
 
 def _questions(pilot: Any) -> QuestionsState:
@@ -830,7 +869,7 @@ def _voice(voice: Any) -> VoiceState:
     )
 
 
-def snapshot_from_session(port: SessionPort) -> Snapshot:
+def snapshot_from_session(port: SessionPort, *, now: float | None = None) -> Snapshot:
     """Compone un ``Snapshot`` a partir de las instantáneas del puerto.
 
     Tolerante a módulos caídos o campos ausentes: publica ``None`` o vacío.
@@ -844,7 +883,7 @@ def snapshot_from_session(port: SessionPort) -> Snapshot:
     pilot = _call(port, "pilot_snapshot")
     voice = _call(port, "voice_snapshot")
     return Snapshot(
-        connection=_connection(port, stats),
+        connection=_connection(port, stats, now),
         session=_session(race),
         race=_race(race),
         metrics=_metrics(metrics),

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import ipaddress
 import json
 import secrets
 from collections.abc import Mapping
@@ -18,10 +19,12 @@ from typing import TYPE_CHECKING, Any
 from f1_strategist.api.bridge import CoreBridge, TooManyClients
 from f1_strategist.api.contract import (
     CONTRACT_VERSION,
-    AnswerState,
     Command,
     ContractVersionError,
+    ErrorDetail,
+    ErrorEnvelope,
     PilotAnswerEnvelope,
+    answer_from_pilot,
     check_contract_version,
     snapshot_from_session,
 )
@@ -61,11 +64,16 @@ def _provided_token(headers: Mapping[str, str], query: Mapping[str, str]) -> str
     return query.get("token")
 
 
-def _authorized(cfg: ApiConfig, provided: str | None) -> bool:
-    expected = cfg.resolved_token
-    if expected is None:
-        return True
-    return provided is not None and secrets.compare_digest(provided, expected)
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _format_host(host: str) -> str:
+    """IPv6 necesita corchetes en orígenes y URLs."""
+    return f"[{host}]" if ":" in host else host
 
 
 def create_app(
@@ -103,11 +111,22 @@ def create_app(
     app.state.config = cfg
     adapter: Any = TypeAdapter(Command)
 
+    # Se captura una sola vez: quitar F1_API_TOKEN en caliente no debe abrir la API.
+    expected_token = cfg.resolved_token
+    loopback = _is_loopback(cfg.host)
+
+    def _authorized(provided: str | None) -> bool:
+        if expected_token is None:
+            return loopback
+        return provided is not None and secrets.compare_digest(provided, expected_token)
+
     if cfg.port:
         hosts = {cfg.host}
-        if cfg.host == "127.0.0.1":
+        if loopback:
             hosts.add("localhost")
-        origins = [f"http://{host}:{cfg.port}" for host in sorted(hosts)]
+            if cfg.host == "::1":
+                hosts.add("127.0.0.1")
+        origins = [f"http://{_format_host(host)}:{cfg.port}" for host in sorted(hosts)]
         app.add_middleware(
             _cors.CORSMiddleware,
             allow_origins=origins,
@@ -118,9 +137,19 @@ def create_app(
     def _unauthorized() -> Any:
         return _JSONResponse(status_code=401, content={"detail": "unauthorized"})
 
+    def _core_unavailable() -> Any:
+        error = ErrorEnvelope(
+            error=ErrorDetail(
+                code="core_unavailable",
+                message_key="api.core_unavailable",
+                retryable=True,
+            )
+        )
+        return _JSONResponse(status_code=503, content=error.model_dump(mode="json"))
+
     @app.get("/api/v1/health")
     async def health(request: Request) -> Any:
-        if not _authorized(cfg, _provided_token(request.headers, request.query_params)):
+        if not _authorized(_provided_token(request.headers, request.query_params)):
             return _unauthorized()
         return {
             "status": "ok",
@@ -130,13 +159,14 @@ def create_app(
 
     @app.get("/api/v1/snapshot")
     async def snapshot(request: Request) -> Any:
-        if not _authorized(cfg, _provided_token(request.headers, request.query_params)):
+        if not _authorized(_provided_token(request.headers, request.query_params)):
             return _unauthorized()
-        return await asyncio.to_thread(snapshot_from_session, port)
+        now = asyncio.get_running_loop().time()
+        return await asyncio.to_thread(snapshot_from_session, port, now=now)
 
     @app.post("/api/v1/commands/{command}")
     async def command(command: str, request: Request) -> Any:
-        if not _authorized(cfg, _provided_token(request.headers, request.query_params)):
+        if not _authorized(_provided_token(request.headers, request.query_params)):
             return _unauthorized()
         try:
             payload = json.loads(await request.body() or b"{}")
@@ -152,32 +182,26 @@ def create_app(
         if parsed.type != command:
             return _JSONResponse(status_code=400, content={"detail": "invalid command"})
 
-        if parsed.type == "ask":
-            answer = await asyncio.to_thread(port.ask_pilot, parsed.text)
-            latest = await asyncio.to_thread(snapshot_from_session, port)
-            state = next(
-                (
-                    exchange.answer
-                    for exchange in reversed(latest.questions.recent)
-                    if exchange.answer.query_id == answer.query_id
-                ),
-                AnswerState(query_id=answer.query_id),
-            )
+        try:
+            if parsed.type == "ask":
+                answer = await asyncio.to_thread(port.ask_pilot, parsed.text)
+                await bridge.refresh()
+                return PilotAnswerEnvelope(answer=answer_from_pilot(answer))
+            if parsed.type in {"mute", "unmute"}:
+                await asyncio.to_thread(port.set_voice, mute=parsed.type == "mute")
+            elif parsed.type == "set_voice":
+                await asyncio.to_thread(
+                    port.set_voice, mute=parsed.mute, volume=parsed.volume, rate=parsed.rate
+                )
+            # speak_ack no tiene efecto en el núcleo: la confirmación es de la interfaz.
             await bridge.refresh()
-            return PilotAnswerEnvelope(answer=state)
-        if parsed.type in {"mute", "unmute"}:
-            await asyncio.to_thread(port.set_voice, mute=parsed.type == "mute")
-        elif parsed.type == "set_voice":
-            await asyncio.to_thread(
-                port.set_voice, mute=parsed.mute, volume=parsed.volume, rate=parsed.rate
-            )
-        # speak_ack no tiene efecto en el núcleo: la confirmación es de la interfaz.
-        await bridge.refresh()
+        except Exception:
+            return _core_unavailable()
         return {"status": "accepted"}
 
     @app.websocket("/api/v1/stream")
     async def stream(websocket: WebSocket) -> None:
-        if not _authorized(cfg, _provided_token(websocket.headers, websocket.query_params)):
+        if not _authorized(_provided_token(websocket.headers, websocket.query_params)):
             await websocket.close(code=1008)
             return
         requested = websocket.query_params.get("contract_version")
@@ -187,15 +211,18 @@ def create_app(
             except ContractVersionError:
                 await websocket.close(code=1008)
                 return
-        initial = await bridge.current_delta()
         try:
             feed = bridge.subscribe()
         except TooManyClients:
             await websocket.close(code=1008)
             return
         try:
+            initial = await bridge.current_delta()
+            # El tick puede haber encolado estados en este feed; el snapshot inicial
+            # ya los contiene y la numeración debe empezar en 1.
+            feed.clear_pending()
             await websocket.accept()
-            await websocket.send_text(initial.model_dump_json())
+            await websocket.send_text(feed.number(initial).model_dump_json())
         except Exception:
             bridge.unsubscribe(feed)
             return
@@ -211,6 +238,9 @@ def create_app(
                     payload = await websocket.receive_json()
                 except _WebSocketDisconnect:
                     return
+                except (ValueError, json.JSONDecodeError):
+                    # Texto malformado: se ignora sin cerrar el WebSocket.
+                    continue
                 if isinstance(payload, dict) and payload.get("type") in {"resync", "snapshot"}:
                     feed.push(await bridge.current_delta())
 

@@ -118,20 +118,38 @@ function mergeEvent(events: ActiveEvent[], event: ActiveEvent): ActiveEvent[] {
   return [event, ...rest];
 }
 
+function mergeFeed(entries: FeedEntry[]): FeedEntry[] {
+  const seen = new Set<string>();
+  const merged: FeedEntry[] = [];
+  for (const entry of entries) {
+    if (seen.has(entry.id)) {
+      continue;
+    }
+    seen.add(entry.id);
+    merged.push(entry);
+  }
+  return merged.slice(0, MAX_FEED);
+}
+
 function snapshotFeed(snapshot: Snapshot): FeedEntry[] {
   const messages = (snapshot.radio?.messages ?? []).map(feedFromMessage);
-  return messages.slice(0, MAX_FEED);
+  const answers = (snapshot.questions?.recent ?? []).flatMap((exchange) =>
+    exchange.answer ? [feedFromAnswer(exchange.answer)] : [],
+  );
+  return mergeFeed([...answers, ...messages]);
 }
 
 function withSnapshot(state: StreamState, snapshot: Snapshot, at: number): StreamState {
+  // Conserva el orden ya mostrado y solo antepone lo que aún no estaba.
+  const known = new Set(state.feed.map((entry) => entry.id));
+  const incoming = snapshotFeed(snapshot).filter((entry) => !known.has(entry.id));
   return {
     ...state,
     snapshot,
-    feed: snapshotFeed(snapshot),
+    feed: mergeFeed([...incoming, ...state.feed]),
     activeEvents: snapshot.events?.active_events ?? [],
     lastMessageAt: at,
     contractVersion: snapshot.contract_version ?? state.contractVersion,
-    error: null,
   };
 }
 
@@ -158,10 +176,16 @@ export function reduce(state: StreamState, action: StreamAction): StreamState {
         contractVersion: delta.contract_version ?? state.contractVersion,
       };
       if (delta.agent_message) {
-        next = { ...next, feed: [feedFromMessage(delta.agent_message), ...next.feed].slice(0, MAX_FEED) };
+        next = {
+          ...next,
+          feed: mergeFeed([feedFromMessage(delta.agent_message), ...next.feed]),
+        };
       }
       if (delta.pilot_answer) {
-        next = { ...next, feed: [feedFromAnswer(delta.pilot_answer), ...next.feed].slice(0, MAX_FEED) };
+        next = {
+          ...next,
+          feed: mergeFeed([feedFromAnswer(delta.pilot_answer), ...next.feed]),
+        };
       }
       if (delta.event) {
         next = { ...next, activeEvents: mergeEvent(next.activeEvents, delta.event) };
@@ -180,10 +204,16 @@ export function reduce(state: StreamState, action: StreamAction): StreamState {
       };
       switch (envelope.type) {
         case "agent_message":
-          next = { ...next, feed: [feedFromMessage(envelope.message), ...next.feed].slice(0, MAX_FEED) };
+          next = {
+            ...next,
+            feed: mergeFeed([feedFromMessage(envelope.message), ...next.feed]),
+          };
           break;
         case "pilot_answer":
-          next = { ...next, feed: [feedFromAnswer(envelope.answer), ...next.feed].slice(0, MAX_FEED) };
+          next = {
+            ...next,
+            feed: mergeFeed([feedFromAnswer(envelope.answer), ...next.feed]),
+          };
           break;
         case "event":
           next = { ...next, activeEvents: mergeEvent(next.activeEvents, envelope.event) };
@@ -301,23 +331,58 @@ export class StreamClient {
     this.update({ type: "status", status: this.attempts === 0 ? "connecting" : "reconnecting" });
     const socket = this.options.createWebSocket(this.wsUrl());
     this.socket = socket;
+    let opened = false;
+    let received = false;
     socket.onopen = () => {
+      opened = true;
       this.attempts = 0;
       this.update({ type: "status", status: "open", error: null });
     };
-    socket.onmessage = (event) => this.handleEvent(event.data);
+    socket.onmessage = (event) => {
+      received = true;
+      this.handleEvent(event.data);
+    };
     socket.onerror = () => {
       /* onclose programa la reconexión */
     };
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.socket === socket) {
         this.socket = null;
       }
       if (this.stopped || this.blocked) {
         return;
       }
+      if (!opened || !received || event?.code === 1008) {
+        // Cierre en el handshake: puede ser 401 o contrato incompatible.
+        void this.probeHealth();
+        return;
+      }
       this.scheduleReconnect();
     };
+  }
+
+  private async probeHealth(): Promise<void> {
+    try {
+      const response = await this.options.fetchImpl(this.httpUrl("/api/v1/health"), {
+        headers: this.headers(),
+      });
+      if (response.status === 401) {
+        this.handleUnauthorized();
+        return;
+      }
+      if (response.ok) {
+        const body = (await response.json()) as { contract_version?: unknown };
+        if (typeof body.contract_version === "string" && !isCompatibleContract(body.contract_version)) {
+          this.markIncompatible(body.contract_version);
+          return;
+        }
+      }
+    } catch {
+      /* sin salud: se reintenta la conexión */
+    }
+    if (!this.stopped && !this.blocked) {
+      this.scheduleReconnect();
+    }
   }
 
   private scheduleReconnect(): void {
@@ -375,6 +440,11 @@ export class StreamClient {
   }
 
   private handleDelta(delta: Delta, at: number): void {
+    if (delta.snapshot) {
+      // El delta trae estado completo: se aplica aunque falte snapshot o haya hueco.
+      this.dispatch({ type: "delta", delta, at });
+      return;
+    }
     const seq = typeof delta.seq === "number" ? delta.seq : null;
     const gap = this.state.seq !== null && seq !== null && seq > this.state.seq + 1;
     const missingSnapshot = this.state.snapshot === null;
@@ -409,6 +479,7 @@ export class StreamClient {
       }
       this.dispatch({ type: "snapshot", snapshot, at: Date.now() });
       this.state = { ...this.state, seq: null };
+      this.emit();
     } catch {
       this.dispatch({ type: "error", error: "No se pudo recuperar el snapshot." });
     } finally {
@@ -485,7 +556,9 @@ export class StreamClient {
 
   private wsUrl(): string {
     const origin = this.origin().replace(/^http/, "ws");
-    return this.addToken(new URL("/api/v1/stream", origin)).toString();
+    const url = new URL("/api/v1/stream", origin);
+    url.searchParams.set("contract_version", CONTRACT_VERSION);
+    return this.addToken(url).toString();
   }
 
   private addToken(url: URL): URL {

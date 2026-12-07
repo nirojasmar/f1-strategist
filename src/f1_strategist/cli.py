@@ -760,7 +760,13 @@ def _cmd_serve(args: argparse.Namespace, console: Console, err: Console) -> int:
         err.print(f"[red]Error:[/] {exc}")
         return 2
     server = uvicorn.Server(
-        uvicorn.Config(app, host=cfg.api.host, port=cfg.api.port, log_level="warning")
+        uvicorn.Config(
+            app,
+            host=cfg.api.host,
+            port=cfg.api.port,
+            log_level="warning",
+            access_log=False,
+        )
     )
     thread = threading.Thread(target=server.run, name="api-server", daemon=True)
     thread.start()
@@ -769,13 +775,16 @@ def _cmd_serve(args: argparse.Namespace, console: Console, err: Console) -> int:
             break
         time.sleep(0.01)
     if not server.started:
+        server.should_exit = True
+        thread.join(timeout=2.0)
         session.stop()
         err.print("[red]Error:[/] no se pudo iniciar el servidor de la API")
         return 2
-    console.print(f"API en http://{cfg.api.host}:{cfg.api.port}")
+    host = f"[{cfg.api.host}]" if ":" in cfg.api.host else cfg.api.host
+    console.print(f"API en http://{host}:{cfg.api.port}")
     try:
         if args.headless:
-            while session.receiver_error is None:
+            while session.receiver_error is None and thread.is_alive():
                 time.sleep(0.1)
         else:
             run_console(cfg, session, console)

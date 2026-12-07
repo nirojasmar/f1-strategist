@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import io
 import json
+import logging
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
+from rich.console import Console
 
+import f1_strategist.api.server as api_server
+import f1_strategist.cli as cli_module
 from f1_strategist.agent.types import AgentMessage, AgentSnapshot, MessageSource
 from f1_strategist.api.bridge import ClientFeed, CoreBridge, FeedClosed
 from f1_strategist.api.contract import (
@@ -82,13 +89,15 @@ class FakePort:
         self.answers: tuple[PilotExchange, ...] = ()
         self.asked: list[str] = []
         self.voice: dict[str, Any] = {}
+        self.session_uid = 1
+        self.reset_seq = 0
 
     def snapshot(self) -> StatsSnapshot:
         return StatsSnapshot(started_monotonic=0.0, received=10)
 
     def race_snapshot(self) -> RaceStateSnapshot:
         session = RaceSessionSnapshot(
-            uid=1,
+            uid=self.session_uid,
             session_type="R",
             track="Test",
             total_laps=10,
@@ -121,7 +130,9 @@ class FakePort:
         return StrategySnapshot()
 
     def events_snapshot(self) -> EventsSnapshot:
-        return EventsSnapshot(active_events=self.events, counters={"opened": 1})
+        return EventsSnapshot(
+            active_events=self.events, counters={"opened": 1}, reset_seq=self.reset_seq
+        )
 
     def agent_snapshot(self) -> AgentSnapshot:
         return AgentSnapshot(messages=self.messages, counters={"emitted": 1})
@@ -247,37 +258,38 @@ def test_bridge_emits_new_messages_and_events_with_increasing_seq() -> None:
 
 
 def test_slow_client_conflates_states_but_keeps_events() -> None:
-    async def scenario() -> tuple[Delta, Delta, list[int], list[int]]:
+    async def scenario() -> tuple[Delta, Delta, Delta, list[int], list[int]]:
         feed = ClientFeed(2)
-        feed.push(Delta(seq=1, snapshot=Snapshot()), conflate=True)
-        feed.push(Delta(seq=2, snapshot=Snapshot()), conflate=True)
+        feed.push(Delta(seq=10, snapshot=Snapshot()), conflate=True)
+        feed.push(Delta(seq=20, snapshot=Snapshot()), conflate=True)
         conflated = await feed.get()
-        feed.push(Delta(seq=3, event=_active_event("e1")), conflate=True)
-        feed.push(Delta(seq=4, snapshot=Snapshot()), conflate=True)
-        feed.push(Delta(seq=5, snapshot=Snapshot()), conflate=True)
+        feed.push(Delta(seq=30, event=_active_event("e1")), conflate=True)
+        feed.push(Delta(seq=40, snapshot=Snapshot()), conflate=True)
+        feed.push(Delta(seq=50, snapshot=Snapshot()), conflate=True)
         first = await feed.get()
         second = await feed.get()
-        feed.push(Delta(seq=6, event=_active_event("e2")), conflate=True)
         ordered = ClientFeed(4)
-        ordered.push(Delta(seq=1, snapshot=Snapshot()), conflate=True)
-        ordered.push(Delta(seq=2, event=_active_event("e1")), conflate=True)
-        ordered.push(Delta(seq=3, snapshot=Snapshot()), conflate=True)
+        ordered.push(Delta(seq=60, snapshot=Snapshot()), conflate=True)
+        ordered.push(Delta(seq=70, event=_active_event("e1")), conflate=True)
+        ordered.push(Delta(seq=80, snapshot=Snapshot()), conflate=True)
         ordered_seqs = [(await ordered.get()).seq, (await ordered.get()).seq]
         closed = ClientFeed(2)
-        closed.push(Delta(seq=1, event=_active_event("e1")), conflate=True)
-        closed.push(Delta(seq=2, event=_active_event("e2")), conflate=True)
-        closed.push(Delta(seq=3, event=_active_event("e3")), conflate=True)
+        closed.push(Delta(seq=90, event=_active_event("e1")), conflate=True)
+        closed.push(Delta(seq=91, event=_active_event("e2")), conflate=True)
+        closed.push(Delta(seq=92, event=_active_event("e3")), conflate=True)
         drained: list[int] = []
         with pytest.raises(FeedClosed):
             while True:
                 drained.append((await closed.get()).seq)
-        return first, second, [conflated.seq, *drained], ordered_seqs
+        return conflated, first, second, ordered_seqs, drained
 
-    first, second, seqs, ordered_seqs = asyncio.run(scenario())
-    assert first.event is not None and first.event.event_id == "e1"
-    assert second.snapshot is not None and second.seq == 5
-    assert seqs == [2, 1, 2, 3]
-    assert ordered_seqs == [2, 3]
+    conflated, first, second, ordered_seqs, drained = asyncio.run(scenario())
+    # La numeración es por cliente, monótona y sin huecos.
+    assert conflated.snapshot is not None and conflated.seq == 1
+    assert first.event is not None and first.event.event_id == "e1" and first.seq == 2
+    assert second.snapshot is not None and second.seq == 3
+    assert ordered_seqs == [1, 2]
+    assert drained == [1, 2, 3]
 
 
 def test_ws_resync_returns_full_snapshot() -> None:
@@ -407,6 +419,220 @@ def test_static_dashboard_is_served(tmp_path: Path) -> None:
         response = client.get("/")
         assert response.status_code == 200
         assert "dashboard" in response.text
+
+
+async def _drain(feed: ClientFeed) -> list[Delta]:
+    items: list[Delta] = []
+    while True:
+        try:
+            items.append(await asyncio.wait_for(feed.get(), timeout=0.02))
+        except TimeoutError:
+            return items
+
+
+def test_bridge_replays_history_after_session_restart() -> None:
+    async def scenario() -> tuple[list[Delta], list[Delta]]:
+        port = FakePort()
+        port.messages = (_message("m1"),)
+        bridge = CoreBridge(port, state_hz=10, max_clients=2, client_queue=10)
+        feed = bridge.subscribe()
+        await bridge.tick()
+        await feed.get()
+        await bridge.tick()
+        steady = await _drain(feed)
+        port.session_uid = 2
+        port.messages = ()
+        await bridge.tick()
+        await _drain(feed)
+        port.messages = (_message("m1"),)
+        await bridge.tick()
+        return steady, await _drain(feed)
+
+    steady, after = asyncio.run(scenario())
+    assert not any(delta.agent_message for delta in steady)
+    assert [delta.agent_message.message_id for delta in after if delta.agent_message] == ["m1"]
+
+
+def test_bridge_replays_history_after_flashback() -> None:
+    async def scenario() -> list[Delta]:
+        port = FakePort()
+        port.messages = (_message("m1"),)
+        bridge = CoreBridge(port, state_hz=10, max_clients=2, client_queue=10)
+        feed = bridge.subscribe()
+        await bridge.tick()
+        await feed.get()
+        port.reset_seq = 1
+        port.messages = ()
+        await bridge.tick()
+        await _drain(feed)
+        port.messages = (_message("m1"),)
+        await bridge.tick()
+        return await _drain(feed)
+
+    after = asyncio.run(scenario())
+    assert [delta.agent_message.message_id for delta in after if delta.agent_message] == ["m1"]
+
+
+def test_bridge_emits_event_updates_for_the_same_event_id() -> None:
+    async def scenario() -> list[Delta]:
+        port = FakePort()
+        port.events = (_signal("e1"),)
+        bridge = CoreBridge(port, state_hz=10, max_clients=2, client_queue=10)
+        feed = bridge.subscribe()
+        await bridge.tick()
+        await feed.get()
+        port.events = (replace(_signal("e1"), phase=EventPhase.UPDATED, observed_at=2.0),)
+        await bridge.tick()
+        return await _drain(feed)
+
+    after = asyncio.run(scenario())
+    events = [delta.event for delta in after if delta.event is not None]
+    assert [event.phase for event in events] == ["updated"]
+
+
+def test_commands_return_503_when_the_core_fails() -> None:
+    with TestClient(create_app(BrokenPort(), ApiConfig())) as client:
+        asked = client.post("/api/v1/commands/ask", json={"text": "¿Puedo parar?"})
+        assert asked.status_code == 503
+        body = asked.json()
+        assert body["error"]["code"] == "core_unavailable"
+        assert body["error"]["retryable"] is True
+        assert "core caído" not in asked.text
+        assert "Traceback" not in asked.text
+        assert client.post("/api/v1/commands/mute").status_code == 503
+
+
+def test_ask_answer_is_projected_without_recent_exchange() -> None:
+    class EmptyRecentPort(FakePort):
+        def pilot_snapshot(self) -> PilotSnapshot:
+            return PilotSnapshot()
+
+    with TestClient(create_app(EmptyRecentPort(), ApiConfig())) as client:
+        asked = client.post("/api/v1/commands/ask", json={"text": "¿Puedo parar?"})
+        assert asked.status_code == 200
+        assert asked.json()["answer"]["query_id"] == "q1"
+        assert asked.json()["answer"]["text"] == "Sí"
+
+
+def test_rejected_client_keeps_active_client_seq_consecutive() -> None:
+    with (
+        TestClient(create_app(FakePort(), ApiConfig(max_clients=1))) as client,
+        client.websocket_connect("/api/v1/stream") as websocket,
+    ):
+        first = json.loads(websocket.receive_text())
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/v1/stream"):
+            pass
+        websocket.send_json({"type": "resync"})
+        seqs = [first["seq"]]
+        for _ in range(3):
+            seqs.append(json.loads(websocket.receive_text())["seq"])
+        assert seqs == list(range(seqs[0], seqs[0] + len(seqs)))
+
+
+def test_cors_allows_loopback_origins() -> None:
+    with TestClient(create_app(FakePort(), ApiConfig())) as client:
+        for origin in ("http://127.0.0.1:8765", "http://localhost:8765"):
+            response = client.get("/api/v1/health", headers={"Origin": origin})
+            assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_cors_formats_ipv6_origins() -> None:
+    with TestClient(create_app(FakePort(), ApiConfig(host="::1"))) as client:
+        response = client.get("/api/v1/health", headers={"Origin": "http://[::1]:8765"})
+        assert response.headers["access-control-allow-origin"] == "http://[::1]:8765"
+
+
+def test_token_is_never_logged(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    with TestClient(create_app(FakePort(), ApiConfig(token=SecretStr("super-secreto")))) as client:
+        assert client.get("/api/v1/health", params={"token": "super-secreto"}).status_code == 200
+    server_records = [record for record in caplog.records if record.name != "httpx"]
+    assert "super-secreto" not in "\n".join(record.getMessage() for record in server_records)
+
+
+class _ServeSession:
+    def __init__(self, _cfg: Any) -> None:
+        self.receiver_error: str | None = None
+        self.capture_path: Path | None = None
+        self.stopped = False
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def snapshot(self) -> Any:
+        return SimpleNamespace(received=0)
+
+
+def _serve_args(tmp_path: Path) -> Any:
+    return SimpleNamespace(
+        config=None,
+        listen_address=None,
+        port=None,
+        allow_sources=None,
+        no_capture=True,
+        capture_dir=None,
+        static_dir=tmp_path,
+        headless=True,
+    )
+
+
+def _patch_serve(monkeypatch: pytest.MonkeyPatch, *, started: bool) -> tuple[dict[str, Any], Any]:
+    captured: dict[str, Any] = {"started": started}
+
+    class FakeConfig:
+        def __init__(self, _app: Any, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    class FakeServer:
+        def __init__(self, config: FakeConfig) -> None:
+            self.config = config
+            self.started = captured["started"]
+            self.should_exit = False
+
+        def run(self) -> None:
+            pass
+
+    module = SimpleNamespace(Config=FakeConfig, Server=FakeServer)
+    monkeypatch.setattr(cli_module, "CaptureSession", _ServeSession)
+    monkeypatch.setattr(cli_module, "_install_signal_handlers", lambda: None)
+    monkeypatch.setattr(cli_module.importlib, "import_module", lambda _name: module)
+    monkeypatch.setattr(api_server, "create_app", lambda *_args, **_kwargs: object())
+    return captured, module
+
+
+def test_cmd_serve_disables_access_log_and_exits_when_uvicorn_stops(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured, _ = _patch_serve(monkeypatch, started=True)
+    code = cli_module._cmd_serve(
+        _serve_args(tmp_path), Console(file=io.StringIO()), Console(file=io.StringIO())
+    )
+    assert code == 0
+    assert captured["access_log"] is False
+
+
+def test_cmd_serve_stops_the_thread_when_startup_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured, _ = _patch_serve(monkeypatch, started=False)
+    sessions: list[Any] = []
+    original = cli_module.CaptureSession
+
+    def build(cfg: Any) -> Any:
+        session = original(cfg)
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(cli_module, "CaptureSession", build)
+    code = cli_module._cmd_serve(
+        _serve_args(tmp_path), Console(file=io.StringIO()), Console(file=io.StringIO())
+    )
+    assert code == 2
+    assert captured["started"] is False
+    assert sessions[0].stopped
 
 
 def _active_event(event_id: str) -> ActiveEvent:

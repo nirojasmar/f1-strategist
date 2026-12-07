@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections import deque
+from collections import OrderedDict, deque
+from collections.abc import Hashable
 from typing import Any
 
 from f1_strategist.api.contract import CONTRACT_VERSION, Delta, Snapshot, snapshot_from_session
 from f1_strategist.ports import SessionPort
+
+_SEEN_LIMIT = 512
 
 
 class FeedClosed(RuntimeError):
@@ -29,19 +32,43 @@ def _state_only(delta: Delta) -> bool:
     )
 
 
+def _remember(bucket: OrderedDict[Hashable, None], key: Hashable) -> bool:
+    """Registra ``key`` y devuelve ``True`` si era nueva, acotando el tamaño."""
+    if key in bucket:
+        return False
+    bucket[key] = None
+    while len(bucket) > _SEEN_LIMIT:
+        bucket.popitem(last=False)
+    return True
+
+
+def _event_key(event: Any) -> tuple[str, str, float]:
+    return (str(event.event_id), str(event.phase), float(event.observed_at or 0.0))
+
+
 class ClientFeed:
     """Cola acotada por cliente.
 
     Los estados intermedios se descartan (conflación); los eventos y mensajes
     nunca se descartan. Si la cola se llena solo de eventos se marca cerrada:
     el cliente recibe lo pendiente y después se le desconecta.
+
+    El número de secuencia se asigna al extraer, de modo que la conflación de
+    estados no deja huecos: cada cliente ve una serie consecutiva.
     """
 
     def __init__(self, maxsize: int) -> None:
         self._maxsize = maxsize
         self._items: deque[Delta] = deque()
         self._ready = asyncio.Event()
+        self._next_seq = 1
         self.closed = False
+
+    def number(self, delta: Delta) -> Delta:
+        """Devuelve una copia con el siguiente ``seq`` de este cliente."""
+        numbered = delta.model_copy(update={"seq": self._next_seq})
+        self._next_seq += 1
+        return numbered
 
     def push(self, delta: Delta, *, conflate: bool = False) -> None:
         if self.closed:
@@ -62,6 +89,11 @@ class ClientFeed:
         self._items.append(delta)
         self._ready.set()
 
+    def clear_pending(self) -> None:
+        """Descarta lo encolado antes de entregar el estado inicial."""
+        self._items.clear()
+        self._ready.clear()
+
     def _drop_state(self) -> bool:
         for index, delta in enumerate(self._items):
             if _state_only(delta):
@@ -75,7 +107,7 @@ class ClientFeed:
                 raise FeedClosed
             self._ready.clear()
             await self._ready.wait()
-        return self._items.popleft()
+        return self.number(self._items.popleft())
 
 
 class CoreBridge:
@@ -94,11 +126,11 @@ class CoreBridge:
         self._max_clients = max_clients
         self._client_queue = client_queue
         self._feeds: set[ClientFeed] = set()
-        self._seq = 0
         self._latest: Snapshot | None = None
-        self._seen_messages: set[str] = set()
-        self._seen_events: set[str] = set()
-        self._seen_answers: set[str] = set()
+        self._reset_key: tuple[Any, int] | None = None
+        self._seen_messages: OrderedDict[Hashable, None] = OrderedDict()
+        self._seen_events: OrderedDict[Hashable, None] = OrderedDict()
+        self._seen_answers: OrderedDict[Hashable, None] = OrderedDict()
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -136,7 +168,8 @@ class CoreBridge:
 
     async def tick(self) -> None:
         """Recoge una instantánea fuera del bucle y la publica."""
-        snapshot = await asyncio.to_thread(snapshot_from_session, self._port)
+        now = asyncio.get_running_loop().time()
+        snapshot = await asyncio.to_thread(snapshot_from_session, self._port, now=now)
         self.publish(snapshot)
 
     def subscribe(self) -> ClientFeed:
@@ -163,28 +196,32 @@ class CoreBridge:
         first = self._latest is None
         self._latest = snapshot
         self._broadcast(self.new_delta(snapshot=snapshot), conflate=True)
-        if first:
-            self._seen_messages.update(m.message_id for m in snapshot.radio.messages)
-            self._seen_events.update(e.event_id for e in snapshot.events.active_events)
-            self._seen_answers.update(x.query.query_id for x in snapshot.questions.recent)
+        reset_key = (snapshot.session.uid, snapshot.events.reset_seq)
+        if first or reset_key != self._reset_key:
+            self._reset_key = reset_key
+            self._seen_messages.clear()
+            self._seen_events.clear()
+            self._seen_answers.clear()
+            for message in snapshot.radio.messages:
+                _remember(self._seen_messages, message.message_id)
+            for event in snapshot.events.active_events:
+                _remember(self._seen_events, _event_key(event))
+            for exchange in snapshot.questions.recent:
+                _remember(self._seen_answers, exchange.query.query_id)
             return
         for message in snapshot.radio.messages:
-            if message.message_id not in self._seen_messages:
-                self._seen_messages.add(message.message_id)
+            if _remember(self._seen_messages, message.message_id):
                 self._broadcast(self.new_delta(agent_message=message))
         for event in snapshot.events.active_events:
-            if event.event_id not in self._seen_events:
-                self._seen_events.add(event.event_id)
+            if _remember(self._seen_events, _event_key(event)):
                 self._broadcast(self.new_delta(event=event))
         for exchange in snapshot.questions.recent:
-            query_id = exchange.query.query_id
-            if query_id not in self._seen_answers:
-                self._seen_answers.add(query_id)
+            if _remember(self._seen_answers, exchange.query.query_id):
                 self._broadcast(self.new_delta(pilot_answer=exchange.answer))
 
     def new_delta(self, **payload: Any) -> Delta:
-        self._seq += 1
-        return Delta(seq=self._seq, contract_version=CONTRACT_VERSION, **payload)
+        # El número real lo asigna cada ClientFeed al entregar.
+        return Delta(seq=0, contract_version=CONTRACT_VERSION, **payload)
 
     def _broadcast(self, delta: Delta, *, conflate: bool = False) -> None:
         for feed in tuple(self._feeds):
