@@ -161,7 +161,15 @@ class FakeSynthesizer:
         data = array(
             "h",
             (
-                int(12_000 * math.sin(2 * math.pi * frequency * index / self._sample_rate_hz))
+                int(
+                    12_000
+                    * (
+                        0.2
+                        + 0.8
+                        * (0.5 + 0.5 * math.sin(2 * math.pi * 8 * index / self._sample_rate_hz))
+                    )
+                    * math.sin(2 * math.pi * frequency * index / self._sample_rate_hz)
+                )
                 for index in range(samples)
             ),
         )
@@ -183,19 +191,20 @@ class PiperSynthesizer:
         language: str = "es",
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
-        self._model_path = _resolve_model_path(model_path)
+        self._model_path = _resolve_model_path(model_path if model_path is not None else voice)
         self._voice = voice or (
             self._model_path.stem if self._model_path is not None else "piper:default"
         )
         self._language = language
         self._clock = clock
         self._engine: Any = None
+        self._sample_rate_hz = _SYSTEM_SAMPLE_RATE_HZ
         self._cache = _ClipCache()
         self.cache_hits = 0
 
     @property
     def sample_rate_hz(self) -> int:
-        return _SYSTEM_SAMPLE_RATE_HZ
+        return self._sample_rate_hz
 
     def available_voices(self) -> tuple[str, ...]:
         return (self._voice,)
@@ -242,6 +251,9 @@ class PiperSynthesizer:
             self._engine = module.PiperVoice.load(str(self._model_path))
         except (OSError, ValueError, RuntimeError) as exc:
             raise VoiceError(f"piper: no se pudo cargar el modelo: {exc}") from exc
+        sample_rate = getattr(getattr(self._engine, "config", None), "sample_rate", None)
+        if isinstance(sample_rate, int) and sample_rate > 0:
+            self._sample_rate_hz = sample_rate
 
     def _render(self, chunk: str, rate: float) -> tuple[bytes, int, int]:
         assert self._engine is not None
@@ -360,10 +372,11 @@ class SystemSynthesizer:
                 [
                     binary,
                     "-v",
-                    self._language,
+                    self._voice or self._language,
                     "-s",
                     str(words_per_minute),
                     "--stdout",
+                    "--",
                     chunk,
                 ],
                 capture_output=True,

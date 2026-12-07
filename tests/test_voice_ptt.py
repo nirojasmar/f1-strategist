@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -51,7 +53,7 @@ def test_press_release_and_repeated_packets_emit_one_pair() -> None:
         (PttEventKind.END, "udp"),
     ]
     assert events[0].now_s == 0.0
-    assert events[1].now_s == 1.0
+    assert events[1].now_s == 1.1
     assert ptt.pressed is False
 
 
@@ -64,9 +66,11 @@ def test_bounce_within_debounce_is_ignored() -> None:
             ptt.on_packet(_packet(0), now_s=0.005),
             ptt.on_packet(_packet(button), now_s=0.010),
             ptt.on_packet(_packet(0), now_s=1.0),
+            ptt.tick(1.1),
         ]
     )
     assert [event.kind for event in events] == [PttEventKind.START, PttEventKind.END]
+    assert events[1].now_s == 1.1
     assert ptt.pressed is False
 
 
@@ -112,7 +116,8 @@ def test_key_is_a_backup_and_both_inputs_hold_until_both_release() -> None:
     assert ptt.on_packet(_packet(button), now_s=0.1) is None
     assert ptt.on_key(False, now_s=0.2) is None
     assert ptt.pressed is True
-    release = ptt.on_packet(_packet(0), now_s=0.5)
+    assert ptt.on_packet(_packet(0), now_s=0.5) is None
+    release = ptt.tick(0.52)
     assert release is not None
     assert (release.kind, release.source) == (PttEventKind.END, "udp")
     assert ptt.pressed is False
@@ -138,6 +143,48 @@ def test_session_uid_change_closes_the_previous_session() -> None:
     assert (changed.kind, changed.source) == (PttEventKind.END, "session")
     assert ptt.pressed is False
     assert ptt.on_packet(_packet(button, session_uid=2), now_s=2.1) is not None
+
+
+def test_release_bounce_after_long_hold_still_waits_for_debounce() -> None:
+    ptt = PushToTalk(VoiceConfig(), debounce_s=0.05)
+    button = ptt_button_mask(1)
+    assert ptt.on_packet(_packet(button), now_s=0.0) is not None
+    assert ptt.on_packet(_packet(0), now_s=1.0) is None
+    assert ptt.on_packet(_packet(button), now_s=1.01) is None
+    assert ptt.pressed is True
+    assert ptt.on_packet(_packet(0), now_s=3.0) is None
+    event = ptt.tick(3.06)
+    assert event is not None
+    assert event.kind == PttEventKind.END
+
+
+def test_first_press_after_session_change_is_not_lost() -> None:
+    ptt = PushToTalk(VoiceConfig())
+    button = ptt_button_mask(1)
+    assert ptt.on_packet(_packet(0, session_uid=1), now_s=0.0) is None
+    start = ptt.on_packet(_packet(button, session_uid=2), now_s=1.0)
+    assert start is not None
+    assert (start.kind, start.source, start.now_s) == (PttEventKind.START, "udp", 1.0)
+
+
+def test_session_change_is_seen_on_non_event_packets() -> None:
+    ptt = PushToTalk(VoiceConfig())
+    button = ptt_button_mask(1)
+    assert ptt.on_packet(_packet(button, session_uid=1), now_s=0.0) is not None
+    header = PacketHeader(2025, 25, 1, 26, 1, 3, 2, 0.0, 0, 0, 0, 255)
+    other = cast(Any, SimpleNamespace(header=header))
+    event = ptt.on_packet(other, now_s=1.0)
+    assert event is not None
+    assert (event.kind, event.source) == (PttEventKind.END, "session")
+    assert ptt.pressed is False
+
+
+def test_on_key_updates_the_session_reset_timestamp() -> None:
+    ptt = PushToTalk(VoiceConfig())
+    assert ptt.on_key(True, now_s=5.0) is not None
+    reset = ptt.reset_session()
+    assert reset is not None
+    assert reset.now_s == 5.0
 
 
 def test_ptt_event_is_immutable_and_validated() -> None:

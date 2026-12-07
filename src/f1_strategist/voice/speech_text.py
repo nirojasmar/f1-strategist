@@ -96,7 +96,7 @@ _NUMBER_UNIT_RE = re.compile(
 _NUMBER_RE = re.compile(r"(?<![\w.,])([+-]?\d+(?:[.,]\d+)?)(?!\w|[.,]\d)")
 _POSITION_RE = re.compile(r"(?<!\w)p(\d{1,2})(?!\w)", re.IGNORECASE)
 _COMPOUND_RE = re.compile(r"(?<!\w)c(\d{1,2})(?!\w)", re.IGNORECASE)
-_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+_WORD_RE = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*", re.UNICODE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +187,8 @@ def _apocope(words: str) -> str:
     """``uno`` → ``un`` delante de ``mil`` o ``millones``."""
     if words == "veintiuno":
         return "veintiún"
+    if words.endswith(" veintiuno"):
+        return f"{words[:-10]} veintiún"
     if words.endswith(" uno"):
         return f"{words[:-4]} un"
     return words

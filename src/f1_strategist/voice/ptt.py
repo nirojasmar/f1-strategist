@@ -95,15 +95,16 @@ class PushToTalk:
     def on_packet(self, packet: ParsedPacket, *, now_s: float) -> PttEvent | None:
         """Procesa un paquete; solo reacciona a ``BUTN`` del botón configurado."""
         self._last_now_s = now_s
-        if not isinstance(packet, EventPacket):
-            return None
         uid = packet.header.session_uid
         if self._session_uid is None:
             self._session_uid = uid
         elif uid != self._session_uid:
             event = self.reset_session()
             self._session_uid = uid
-            return event
+            if event is not None:
+                return event
+        if not isinstance(packet, EventPacket):
+            return None
         if packet.event_code.name != "buttons":
             return None
         detail = packet.detail
@@ -117,6 +118,7 @@ class PushToTalk:
 
     def on_key(self, pressed: bool, *, now_s: float) -> PttEvent | None:
         """Respaldo por tecla de la consola."""
+        self._last_now_s = now_s
         self._key_down = bool(pressed)
         return self._advance(now_s, _SOURCE_KEY)
 
@@ -166,7 +168,7 @@ class PushToTalk:
             if now_s - self._release_since_s >= self._debounce_s:
                 return self._finish(now_s, self._release_source)
             return None
-        if now_s - self._started_at_s >= self._debounce_s:
+        if self._debounce_s <= 0:
             return self._finish(now_s, source)
         self._release_pending = True
         self._release_since_s = now_s

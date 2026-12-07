@@ -6,9 +6,11 @@ import os
 import threading
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 
 import pytest
 
+from f1_strategist.voice import tts
 from f1_strategist.voice.tts import (
     AudioClip,
     FakeSynthesizer,
@@ -174,6 +176,59 @@ def test_piper_cancels_before_loading_the_model(tmp_path) -> None:
     synth = PiperSynthesizer(model_path=tmp_path / "voz.onnx")
     with pytest.raises(SpeechCancelled):
         synth.synthesize("prueba", cancel=cancel)
+
+
+def test_piper_accepts_voice_as_the_model_path(tmp_path) -> None:
+    path = tmp_path / "voz.onnx"
+    synth = PiperSynthesizer(voice=str(path))
+    assert synth.available_voices() == (str(path),)
+    with pytest.raises(VoiceError, match="no existe"):
+        synth.synthesize("prueba")
+
+
+def test_piper_reads_the_sample_rate_from_the_loaded_model(monkeypatch, tmp_path) -> None:
+    model = tmp_path / "voz.onnx"
+    model.write_bytes(b"modelo")
+
+    class _Engine:
+        config = SimpleNamespace(sample_rate=24_000)
+
+    class _PiperVoice:
+        @staticmethod
+        def load(path: str) -> _Engine:
+            assert path == str(model)
+            return _Engine()
+
+    monkeypatch.setattr(
+        tts.importlib,
+        "import_module",
+        lambda name: SimpleNamespace(PiperVoice=_PiperVoice),
+    )
+    synth = PiperSynthesizer(model_path=model)
+    assert synth.sample_rate_hz == 22_050
+    synth._load_engine()
+    assert synth.sample_rate_hz == 24_000
+
+
+def test_espeak_uses_the_configured_voice_and_double_dash(monkeypatch) -> None:
+    captured: dict[str, list[str]] = {}
+
+    class _Completed:
+        returncode = 0
+        stdout = b"wav"
+
+    def fake_run(command: list[str], **kwargs: object) -> _Completed:
+        captured["command"] = list(command)
+        return _Completed()
+
+    monkeypatch.setattr(tts.shutil, "which", lambda name: "/usr/bin/espeak-ng")
+    monkeypatch.setattr(tts.subprocess, "run", fake_run)
+    synth = SystemSynthesizer(voice="es_ES")
+    assert synth._render_espeak("hola mundo", 1.0) == b"wav"
+    command = captured["command"]
+    assert command[command.index("-v") + 1] == "es_ES"
+    assert "--" in command
+    assert command[-1] == "hola mundo"
 
 
 def test_system_declares_capabilities() -> None:

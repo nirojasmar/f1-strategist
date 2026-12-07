@@ -21,6 +21,7 @@ from ..pilot.entities import DriverDirectory
 from .types import Utterance, VoiceError
 
 _INT16_SCALE = 32768.0
+_WHISPER_SAMPLE_RATE_HZ = 16_000
 
 # Términos que el motor debe reconocer bien en una conversación de carrera.
 RACE_TERMS: tuple[str, ...] = (
@@ -110,6 +111,7 @@ class VoiceActivityDetector:
     frame_ms: int = 20
     min_speech_s: float = 0.15
     padding_s: float = 0.10
+    max_gap_s: float = 0.20
     min_rms: float = 0.01
     noise_ratio: float = 3.0
     noise_ceiling: float = 0.03
@@ -122,6 +124,7 @@ class VoiceActivityDetector:
         for name, value in (
             ("min_speech_s", self.min_speech_s),
             ("padding_s", self.padding_s),
+            ("max_gap_s", self.max_gap_s),
             ("min_rms", self.min_rms),
             ("noise_ratio", self.noise_ratio),
             ("noise_ceiling", self.noise_ceiling),
@@ -142,21 +145,29 @@ class VoiceActivityDetector:
         rms_values = [
             _rms(samples[start : start + frame_len]) for start in range(0, len(samples), frame_len)
         ]
-        # El techo evita que una frase continua sin pausas se tome por ruido.
-        noise_floor = min(min(rms_values), self.noise_ceiling)
-        # shortcut: VAD de energía asume alguna trama de silencio; si el audio
-        # llega sin pausas y falla, cambiar a un VAD espectral.
-        threshold = max(self.min_rms, noise_floor * self.noise_ratio)
+        frame_s = frame_len / (audio.channels * audio.sample_rate_hz)
+        # Ruido estacionario: ninguna trama destaca sobre el fondo real.
+        # shortcut: una voz continua y muy uniforme sin pausas también cae aquí;
+        # si aparece ese caso, cambiar a un VAD espectral.
+        noise_floor = _percentile(rms_values, 0.10)
+        if max(rms_values) <= noise_floor * self.noise_ratio:
+            return None
+        threshold = max(self.min_rms, min(noise_floor, self.noise_ceiling) * self.noise_ratio)
         voiced = [value > threshold for value in rms_values]
-        run = _longest_run(voiced)
-        if run is None:
+        runs = _voiced_runs(voiced)
+        if not runs:
             return None
 
-        first, last = run
-        first_byte = first * frame_len * 2
-        last_byte = min(last * frame_len, len(samples)) * 2
-        speech_s = (last_byte - first_byte) / (2 * audio.channels * audio.sample_rate_hz)
-        if speech_s < self.min_speech_s:
+        gap_frames = round(self.max_gap_s / frame_s)
+        merged: list[tuple[int, int, int]] = []
+        for start, end in runs:
+            if merged and start - merged[-1][1] <= gap_frames:
+                previous_start, _, count = merged[-1]
+                merged[-1] = (previous_start, end, count + end - start)
+            else:
+                merged.append((start, end, end - start))
+        first, last, voiced_frames = max(merged, key=lambda item: item[2])
+        if voiced_frames * frame_s < self.min_speech_s:
             return None
 
         padding_frames = round(self.padding_s * 1000 / self.frame_ms)
@@ -239,6 +250,7 @@ class WhisperCpuRecognizer:
         beam_size: int = 1,
         max_audio_s: float = 8.0,
         compute_type: str = "int8",
+        no_speech_threshold: float | None = None,
         vad: VoiceActivityDetector | None = None,
     ) -> None:
         self._model_size = model_size
@@ -246,6 +258,13 @@ class WhisperCpuRecognizer:
         self._beam_size = beam_size
         self._max_audio_s = max_audio_s
         self._compute_type = compute_type
+        if no_speech_threshold is not None and (
+            isinstance(no_speech_threshold, bool)
+            or not isinstance(no_speech_threshold, (int, float))
+            or not 0.0 <= no_speech_threshold <= 1.0
+        ):
+            raise ValueError("no_speech_threshold debe estar entre 0 y 1")
+        self._no_speech_threshold = no_speech_threshold
         self._vad = vad or VoiceActivityDetector()
         self._model: Any | None = None
         self._counter = 0
@@ -272,15 +291,17 @@ class WhisperCpuRecognizer:
 
         model = self._ensure_model()
         try:
-            samples = _pcm_float32(speech)
-            segments, _ = model.transcribe(
-                samples,
-                language=self._language,
-                initial_prompt=vocabulary_prompt(vocabulary) or None,
-                beam_size=self._beam_size,
-                vad_filter=False,
-                condition_on_previous_text=False,
-            )
+            samples = _pcm_float32(speech, target_rate_hz=_WHISPER_SAMPLE_RATE_HZ)
+            options: dict[str, Any] = {
+                "language": self._language,
+                "initial_prompt": vocabulary_prompt(vocabulary) or None,
+                "beam_size": self._beam_size,
+                "vad_filter": False,
+                "condition_on_previous_text": False,
+            }
+            if self._no_speech_threshold is not None:
+                options["no_speech_threshold"] = self._no_speech_threshold
+            segments, _ = model.transcribe(samples, **options)
             pieces: list[str] = []
             logprobs: list[float] = []
             for segment in segments:
@@ -398,22 +419,27 @@ def _rms(samples: Sequence[int]) -> float:
     return math.sqrt(total / len(samples)) / _INT16_SCALE
 
 
-def _longest_run(flags: Sequence[bool]) -> tuple[int, int] | None:
-    best: tuple[int, int] | None = None
+def _voiced_runs(flags: Sequence[bool]) -> list[tuple[int, int]]:
+    runs: list[tuple[int, int]] = []
     start: int | None = None
     for index, flag in enumerate(flags):
         if flag and start is None:
             start = index
         elif not flag and start is not None:
-            if best is None or index - start > best[1] - best[0]:
-                best = (start, index)
+            runs.append((start, index))
             start = None
-    if start is not None and (best is None or len(flags) - start > best[1] - best[0]):
-        best = (start, len(flags))
-    return best
+    if start is not None:
+        runs.append((start, len(flags)))
+    return runs
 
 
-def _pcm_float32(audio: AudioChunk) -> Any:
+def _percentile(values: Sequence[float], fraction: float) -> float:
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, round(fraction * len(ordered)) - 1))
+    return ordered[index]
+
+
+def _pcm_float32(audio: AudioChunk, *, target_rate_hz: int | None = None) -> Any:
     try:
         numpy = importlib.import_module("numpy")
     except ModuleNotFoundError as exc:  # pragma: no cover - faster-whisper la instala
@@ -422,6 +448,10 @@ def _pcm_float32(audio: AudioChunk) -> Any:
     samples /= _INT16_SCALE
     if audio.channels > 1:
         samples = samples.reshape(-1, audio.channels).mean(axis=1)
+    if target_rate_hz is not None and audio.sample_rate_hz != target_rate_hz:
+        target_frames = round(len(samples) * target_rate_hz / audio.sample_rate_hz)
+        positions = numpy.linspace(0, max(0, len(samples) - 1), target_frames)
+        samples = numpy.interp(positions, numpy.arange(len(samples)), samples).astype(numpy.float32)
     return samples
 
 
