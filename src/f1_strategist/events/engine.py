@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from ..config import AppConfig, EventsConfig, GateConfig
@@ -125,7 +125,12 @@ class EventEngine:
         self._provided_rules = tuple(rules) if rules is not None else None
         self._rules: tuple[EventRule, ...] = ()
         self._trackers: tuple[ConditionTracker, ...] = ()
-        self._gate = EventGate(gate_cfg)
+        self._gate = EventGate(
+            gate_cfg,
+            mute_keeps_critical=(
+                config.agent.mute_keeps_critical if isinstance(config, AppConfig) else True
+            ),
+        )
         self._snapshot = EventsSnapshot(muted=gate_cfg.muted)
         self._last_evaluation: EventEvaluation | None = None
         self._error: str | None = None
@@ -139,10 +144,21 @@ class EventEngine:
         self._seen_state_events: set[RaceEvent] = set()
         self._pilot_lock = threading.Lock()
         self._pending_pilot_interaction: tuple[float, int | None] | None = None
+        self._pending_muted: bool | None = None
 
     @property
     def config(self) -> EventsConfig:
         return self._config
+
+    def set_muted(self, muted: bool) -> None:
+        """Silencia avisos espontáneos sin detener la captura ni las preguntas.
+
+        La compuerta sigue teniendo un único escritor: el cambio se guarda aquí y
+        ``apply`` lo aplica en el bucle de captura.
+        """
+        with self._pilot_lock:
+            self._pending_muted = bool(muted)
+            self._snapshot = replace(self._snapshot, muted=bool(muted))
 
     def note_pilot_interaction(self, now: float, *, session_uid: int | None = None) -> None:
         """Registra una interacción sin tocar la compuerta desde otro hilo.
@@ -182,8 +198,12 @@ class EventEngine:
             if reset:
                 self._reset(state, uid, state.current_lap, observed_at)
             with self._pilot_lock:
+                pending_muted = self._pending_muted
+                self._pending_muted = None
                 pending_interaction = self._pending_pilot_interaction
                 self._pending_pilot_interaction = None
+            if pending_muted is not None:
+                self._gate.set_muted(pending_muted)
             if pending_interaction is not None:
                 interaction_at, interaction_uid = pending_interaction
                 # Un aviso de otra sesión no debe silenciar la sesión actual.
@@ -323,7 +343,7 @@ class EventEngine:
         self._mark_state_events_seen(state.events)
         self._error = None
         self._snapshot = EventsSnapshot(
-            muted=self._gate_config.muted, reset_seq=self._gate.reset_seq
+            muted=self._gate.snapshot().muted, reset_seq=self._gate.reset_seq
         )
 
     def _reset_rules(self) -> None:
@@ -349,7 +369,7 @@ class EventEngine:
     def _publish(self) -> None:
         if not self._gate_config.enabled:
             self._snapshot = EventsSnapshot(
-                muted=self._gate_config.muted,
+                muted=self._gate.snapshot().muted,
                 error=self._error,
                 reset_seq=self._gate.reset_seq,
             )

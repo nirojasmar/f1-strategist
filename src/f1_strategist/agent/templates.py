@@ -62,6 +62,11 @@ _WEATHER_LABELS = {
     "storm": "tormenta",
 }
 
+_FORECAST_ACCURACY_LABELS = {
+    "perfect": "exacto",
+    "approximate": "aproximado",
+}
+
 _EVENT_TEMPLATES = {
     "event.strategy_pit_recommended": (
         "Parada recomendada: {action}, vuelta {pit_lap}, {compound}; "
@@ -143,6 +148,8 @@ def _fact_value_text(
 ) -> str:
     if value is None:
         return _UNKNOWN
+    if isinstance(value, bool):
+        return "sí" if value else "no"
     if name == "action":
         try:
             return _ACTION_LABELS[StrategyAction(str(value))]
@@ -150,6 +157,10 @@ def _fact_value_text(
             return str(value)
     if name in {"previous", "current"}:
         return _WEATHER_LABELS.get(str(value), str(value))
+    if name == "drying_weather":
+        return _WEATHER_LABELS.get(str(value), str(value))
+    if name == "forecast_accuracy":
+        return _FORECAST_ACCURACY_LABELS.get(str(value), str(value))
     if name == "car_index" and isinstance(value, int) and not isinstance(value, bool):
         return str(value + 1)
     if isinstance(value, float):

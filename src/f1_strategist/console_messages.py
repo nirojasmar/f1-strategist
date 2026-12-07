@@ -76,18 +76,40 @@ PILOT_INPUT_ERROR = "No se pudo enviar la pregunta."
 PILOT_INPUT_BUSY = "Hay una pregunta en curso; espera a la respuesta."
 
 PILOT_MISSING_TEMPLATE = "No tengo una respuesta preparada para eso."
+PILOT_REPEAT_REQUEST_TEXT = "Repite por favor"
+PILOT_AGENT_MUTED_TEXT = "De acuerdo, me callo."
+PILOT_AGENT_UNMUTED_TEXT = "Vuelvo a estar activo."
+PILOT_AGENT_REPEAT_TEXT = "Repito el último mensaje."
+PILOT_AGENT_REPEAT_EMPTY_TEXT = "No tengo ningún mensaje previo que repetir."
 PILOT_UNKNOWN_TEXT = (
     "No he entendido la pregunta. Puedes preguntarme por combustible, "
     "neumáticos, rivales o estrategia."
 )
 PILOT_CLARIFICATION_TEXT = "¿A cuál te refieres: {options}?"
 PILOT_CLARIFICATION_NO_OPTIONS_TEXT = "¿A cuál te refieres?"
+VOICE_CONFIRM_DRIVER_TEXT = "¿Has dicho {driver}?"
 PILOT_LEADER_TEXT = "Vas primero: no hay nadie delante."
 PILOT_LAST_TEXT = "Vas último: no hay nadie detrás."
 PILOT_NO_CAR_AHEAD_TEXT = "No hay nadie delante de ti."
 PILOT_NO_CAR_BEHIND_TEXT = "No hay nadie detrás de ti."
 PILOT_DRIVER_RETIRED_TEXT = "El piloto que pides está retirado y no tengo datos suyos."
 PILOT_DRIVER_UNKNOWN_TEXT = "No sé a qué piloto te refieres; no tengo datos de esa referencia."
+PILOT_LAST_PIT_NONE_TEXT = "Todavía no ha hecho ninguna parada en esta carrera."
+PILOT_TRACK_DRYING_NO_RAIN_TEXT = (
+    "Ahora no está lloviendo; el secado físico de la pista no llega por UDP, "
+    "así que no puedo prometer que esté seca."
+)
+PILOT_TRACK_DRYING_NO_WEATHER_TEXT = (
+    "No sé si está lloviendo ahora mismo; el secado físico de la pista no llega por UDP."
+)
+PILOT_TRACK_DRYING_NO_FORECAST_TEXT = (
+    "No tengo la previsión del juego para saber cuándo puede escampar; "
+    "el secado físico de la pista no llega por UDP."
+)
+PILOT_TRACK_DRYING_NO_CLEARING_TEXT = (
+    "La previsión del juego no muestra que la lluvia vaya a bajar del umbral; "
+    "el secado físico de la pista no llega por UDP."
+)
 PILOT_STALE_TEXT = " Los datos están desactualizados."
 PILOT_MISSING_TEXT = " No tengo {missing}."
 PILOT_GENERIC_TEXT = "Datos: {facts}."
@@ -100,6 +122,29 @@ PILOT_UNSUPPORTED_DEFENSIVE_UNDERCUT_TEXT = (
 )
 PILOT_UNSUPPORTED_RIVAL_GAP_TEXT = (
     "Solo tengo los intervalos del coche propio; no puedo darte el intervalo de ese piloto."
+)
+PILOT_PROJECTION_NOT_A_RACE_TEXT = (
+    "Esto no es una carrera, así que no hay paradas obligatorias que proyectar."
+)
+PILOT_PROJECTION_SPRINT_TEXT = (
+    "En un sprint no hay paradas obligatorias: no puedo proyectar la posición por esa regla."
+)
+PILOT_PROJECTION_SHORT_RACE_TEXT = (
+    "La carrera es demasiado corta para la regla de paradas obligatorias."
+)
+PILOT_PROJECTION_WET_TEXT = (
+    "Con lluvia o neumáticos de lluvia no aplico la regla de paradas obligatorias."
+)
+PILOT_PROJECTION_SAFETY_CAR_TEXT = (
+    "Con el coche de seguridad en pista no puedo proyectar la posición: el cálculo supone "
+    "una carrera en verde."
+)
+PILOT_PROJECTION_NONE_PENDING_TEXT = (
+    "No hay paradas obligatorias pendientes: tu posición actual ya es la proyectada."
+)
+PILOT_PROJECTION_DISCLAIMER_TEXT = (
+    " Es una estimación: misma pérdida de boxes para todos, cada rival para de inmediato "
+    "y sin coche de seguridad."
 )
 
 _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
@@ -114,6 +159,14 @@ _PILOT_INTENT_LEADS: Mapping[Intent, tuple[str, str]] = MappingProxyType(
         Intent.ASK_STRATEGY: ("Estrategia", "estrategia"),
         Intent.PACE_DIAGNOSIS: ("Ritmo", "ritmo"),
         Intent.PIT_UNDERCUT: ("Undercut", "undercut"),
+        Intent.AGENT_CONTROL: ("Control del ingeniero", "el control del ingeniero"),
+        Intent.LAST_PIT_STATUS: ("Última parada", "la última parada"),
+        Intent.PROJECTED_POSITION: ("Posición proyectada", "la posición proyectada"),
+        Intent.TRACK_DRYING: (
+            "Fin de la lluvia (el secado físico no llega por UDP)",
+            "fin de la lluvia",
+        ),
+        Intent.TARGET_LAP_TIME: ("Crono objetivo", "crono objetivo"),
     }
 )
 
@@ -129,6 +182,11 @@ def _build_pilot_templates() -> dict[str, str]:
         "pilot.no_car_behind": PILOT_NO_CAR_BEHIND_TEXT,
         "pilot.driver_retired": PILOT_DRIVER_RETIRED_TEXT,
         "pilot.driver_unknown": PILOT_DRIVER_UNKNOWN_TEXT,
+        "pilot.last_pit.none": PILOT_LAST_PIT_NONE_TEXT,
+        "pilot.track_drying.no_rain": PILOT_TRACK_DRYING_NO_RAIN_TEXT,
+        "pilot.track_drying.no_weather": PILOT_TRACK_DRYING_NO_WEATHER_TEXT,
+        "pilot.track_drying.no_forecast": PILOT_TRACK_DRYING_NO_FORECAST_TEXT,
+        "pilot.track_drying.no_clearing": PILOT_TRACK_DRYING_NO_CLEARING_TEXT,
         "pilot.stale": PILOT_STALE_TEXT,
         "pilot.missing": PILOT_MISSING_TEXT,
         "pilot.generic": PILOT_GENERIC_TEXT,
@@ -136,13 +194,40 @@ def _build_pilot_templates() -> dict[str, str]:
         "pilot.unsupported.overcut": PILOT_UNSUPPORTED_OVERCUT_TEXT,
         "pilot.unsupported.defensive_undercut": PILOT_UNSUPPORTED_DEFENSIVE_UNDERCUT_TEXT,
         "pilot.unsupported.rival_gap": PILOT_UNSUPPORTED_RIVAL_GAP_TEXT,
+        "pilot.projection.not_a_race": PILOT_PROJECTION_NOT_A_RACE_TEXT,
+        "pilot.projection.sprint": PILOT_PROJECTION_SPRINT_TEXT,
+        "pilot.projection.short_race": PILOT_PROJECTION_SHORT_RACE_TEXT,
+        "pilot.projection.wet": PILOT_PROJECTION_WET_TEXT,
+        "pilot.projection.safety_car": PILOT_PROJECTION_SAFETY_CAR_TEXT,
+        "pilot.projection.none_pending": PILOT_PROJECTION_NONE_PENDING_TEXT,
         "pilot.missing_template": PILOT_MISSING_TEMPLATE,
+        "pilot.repeat_request": PILOT_REPEAT_REQUEST_TEXT,
+        "pilot.answer.agent_control.mute": PILOT_AGENT_MUTED_TEXT,
+        "pilot.answer.agent_control.unmute": PILOT_AGENT_UNMUTED_TEXT,
+        "pilot.answer.agent_control.repeat": PILOT_AGENT_REPEAT_TEXT,
+        "pilot.answer.agent_control.repeat_no_message": PILOT_AGENT_REPEAT_EMPTY_TEXT,
     }
     for intent, (lead, topic) in _PILOT_INTENT_LEADS.items():
         prefix = f"pilot.answer.{intent.value}"
         templates[prefix] = f"{lead}: {{facts}}."
         templates[f"{prefix}.partial"] = f"{lead}: {{facts}}. No tengo {{missing}}."
         templates[f"{prefix}.no_data"] = f"No tengo datos de {topic} ahora mismo."
+    projected = f"pilot.answer.{Intent.PROJECTED_POSITION.value}"
+    templates[projected] = "Posición proyectada: {facts}." + PILOT_PROJECTION_DISCLAIMER_TEXT
+    templates[f"{projected}.partial"] = (
+        "Posición proyectada: {facts}. No tengo {missing}." + PILOT_PROJECTION_DISCLAIMER_TEXT
+    )
+    # El crono objetivo solo asume degradación constante en carrera (V21).
+    target_prefix = f"pilot.answer.{Intent.TARGET_LAP_TIME.value}"
+    templates[target_prefix] = "Crono objetivo: {facts}."
+    templates[f"{target_prefix}.partial"] = "Crono objetivo: {facts}. No tengo {missing}."
+    templates["pilot.target.degradation"] = " Supongo que la degradación no cambia."
+    templates["pilot.target.already_ahead"] = (
+        "Ya vas por delante de ese rival; no hay intervalo que cerrar."
+    )
+    templates["pilot.target.out_of_range"] = (
+        "El crono necesario queda fuera de rango: no es viable con esos datos."
+    )
     return templates
 
 
@@ -179,6 +264,10 @@ PILOT_FACT_LABELS = MappingProxyType(
         "damage_floor_pct": "daño del suelo",
         "damage_gearbox_pct": "daño de la caja de cambios",
         "damage_pct": "daño",
+        "drying_offset_min": "minutos hasta que escampe",
+        "drying_rain_pct": "lluvia prevista",
+        "drying_weather": "clima previsto",
+        "forecast_accuracy": "exactitud del pronóstico",
         "fuel_consumption_per_lap": "consumo por vuelta",
         "fuel_in_tank_kg": "combustible restante",
         "fuel_kg": "combustible restante",
@@ -199,6 +288,13 @@ PILOT_FACT_LABELS = MappingProxyType(
         "laps_left": "vida estimada",
         "laps_remaining": "vueltas restantes",
         "last_lap_s": "última vuelta",
+        "last_pit.compound": "compuesto actual",
+        "last_pit.elapsed_min": "minutos desde la salida",
+        "last_pit.in_pit": "en boxes ahora",
+        "last_pit.laps_since_exit": "vueltas desde la salida",
+        "last_pit.name": "piloto",
+        "last_pit.stops": "paradas realizadas",
+        "last_pit.tyre_age_laps": "edad de neumáticos actual",
         "margin_kg": "margen",
         "margin_laps": "margen",
         "name": "piloto",
@@ -222,6 +318,14 @@ PILOT_FACT_LABELS = MappingProxyType(
         "pit_lap": "vuelta de parada",
         "pit_loss_s": "pérdida en boxes",
         "position": "posición",
+        "projected_position": "posición proyectada",
+        "projected_position_high": "posición proyectada máxima",
+        "projected_position_low": "posición proyectada mínima",
+        "projection.pending_rivals": "rivales con parada pendiente",
+        "projection.player_compounds": "tus compuestos",
+        "projection.player_gap": "tu intervalo con el líder",
+        "projection.rival_compounds": "los compuestos de algunos rivales",
+        "projection.rival_gaps": "los intervalos de algunos rivales",
         "probability_pct": "probabilidad",
         "rain_probability_next_10_min_pct": "probabilidad de lluvia en 10 min",
         "rain_probability_next_30_min_pct": "probabilidad de lluvia en 30 min",
@@ -242,6 +346,22 @@ PILOT_FACT_LABELS = MappingProxyType(
         "strategy_set_index": "juego",
         "strategy_simulated": "simulación",
         "strategy_traffic_risk": "riesgo de tráfico",
+        "target.horizon_laps": "horizonte en vueltas",
+        "target.interval_s": "intervalo a cerrar",
+        "target.lap_time_s": "crono objetivo",
+        "target.player": "el piloto propio",
+        "target.player.best_lap_s": "mi mejor vuelta",
+        "target.player.pace_s": "mi ritmo limpio",
+        "target.qualifying.delta_s": "diferencia con el rival",
+        "target.rival": "el rival",
+        "target.rival.best_lap_s": "mejor vuelta del rival",
+        "target.rival.name": "rival",
+        "target.rival.pace_s": "ritmo limpio del rival",
+        "target.session_type": "tipo de sesión",
+        "target.sector1_delta_s": "diferencia en el sector 1",
+        "target.sector2_delta_s": "diferencia en el sector 2",
+        "target.sector3_delta_s": "diferencia en el sector 3",
+        "target.viable": "viable",
         "total_laps": "vueltas totales",
         "track": "circuito",
         "track_temperature_c": "temperatura de pista",
@@ -286,6 +406,7 @@ _PILOT_KIND_LABELS = {
     "unknown": "Desconocido",
     "unavailable": "No disponible",
     "followup": "Seguimiento",
+    "repeat_request": "Repetición",
 }
 _PILOT_MESSAGE_TEXTS = {
     "pilot_ack": PILOT_ACK_TEXT,
@@ -891,6 +1012,7 @@ def render_diagnostic(item: DiagnosticMessage) -> str:
         "capture_flush_error",
         "capture_close_error",
         "weekend_profile_error",
+        "voice_error",
     }:
         labels = {
             "consumer_header_error": "Error al registrar una cabecera UDP",
@@ -903,6 +1025,7 @@ def render_diagnostic(item: DiagnosticMessage) -> str:
             "capture_flush_error": "Error al vaciar la captura",
             "capture_close_error": "Error al cerrar la captura",
             "weekend_profile_error": "Error al preparar el perfil del fin de semana",
+            "voice_error": "Error inesperado en el motor de voz",
         }
         return f"{labels[key]}: {item.get('error')}"
     if key == "parser_rejection":

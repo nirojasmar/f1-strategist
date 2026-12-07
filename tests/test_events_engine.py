@@ -7,7 +7,14 @@ from typing import Any, cast
 import pytest
 
 from f1_strategist.capture import CapturedPacket, CaptureWriter
-from f1_strategist.config import AppConfig, CaptureConfig, EventsConfig, GateConfig, RecordingConfig
+from f1_strategist.config import (
+    AgentConfig,
+    AppConfig,
+    CaptureConfig,
+    EventsConfig,
+    GateConfig,
+    RecordingConfig,
+)
 from f1_strategist.events.engine import EventEngine, EventEvaluation, evaluate_once
 from f1_strategist.events.types import (
     ConditionPolicy,
@@ -335,7 +342,7 @@ def test_session_change_and_flashback_reset_the_engine() -> None:
     assert rule.calls == 4
 
 
-def test_muted_agent_detects_and_records_without_emitting() -> None:
+def test_muted_agent_detects_and_keeps_critical_alerts() -> None:
     rule = _SpyRule(active=True)
     engine = EventEngine(
         EventsConfig(),
@@ -348,9 +355,24 @@ def test_muted_agent_detects_and_records_without_emitting() -> None:
     snapshot = engine.snapshot()
     assert rule.calls == 1
     assert snapshot.muted is True
+    assert len(snapshot.alerts) == 1
+    assert snapshot.alerts[0].priority is EventPriority.CRITICAL
+    assert snapshot.counters["emitted"] == 1
+
+
+def test_set_muted_suppresses_critical_on_next_apply() -> None:
+    rule = _SpyRule(active=False)
+    config = AppConfig(agent=AgentConfig(mute_keeps_critical=False))
+    engine = EventEngine(config, rules=[rule])
+
+    engine.apply(_state(), _metrics(0.0), StrategySnapshot(), 0.0)
+    engine.set_muted(True)
+    rule.active = True
+    engine.apply(_state(), _metrics(1.0), StrategySnapshot(), 1.0)
+
+    snapshot = engine.snapshot()
+    assert snapshot.muted is True
     assert snapshot.alerts == ()
-    assert snapshot.counters["muted"] == 1
-    assert snapshot.counters["suppress"] == 1
 
 
 def test_evaluate_once_is_pure_and_returns_signals_and_decisions() -> None:

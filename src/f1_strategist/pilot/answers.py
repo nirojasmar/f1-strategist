@@ -38,6 +38,8 @@ from .types import (
 )
 
 _DEFAULT_LANGUAGE = "es"
+# Marca de la herramienta de crono objetivo: el supuesto solo aplica en carrera.
+_DEGRADATION_NOTE = "assumption.constant_degradation"
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +131,8 @@ def compose_answer(
         facts=_facts_text(facts, catalog, language),
         missing=_labels_text(missing),
     )
+    if result is not None and _DEGRADATION_NOTE in result.notes:
+        text += _render(catalog, "pilot.target.degradation")
     return _answer(
         routed,
         AnswerKind.ANSWER,

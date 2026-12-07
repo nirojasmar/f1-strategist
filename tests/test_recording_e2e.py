@@ -838,6 +838,12 @@ class _MemoryStore:
     def add_pilot_queries(self, session_id: int, queries: Any) -> None:
         return None
 
+    def add_voice_utterances(self, session_id: int, utterances: Any) -> None:
+        return None
+
+    def add_speech_events(self, session_id: int, events: Any) -> None:
+        return None
+
 
 def _benchmark_inputs(count: int) -> list[tuple[RaceStateSnapshot, MetricsSnapshot]]:
     session = RaceSessionSnapshot(

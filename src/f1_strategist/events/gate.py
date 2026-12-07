@@ -76,9 +76,10 @@ class _DeferredSignal:
 class EventGate:
     """Ordena, limita y explica la salida de avisos del detector."""
 
-    def __init__(self, cfg: GateConfig) -> None:
+    def __init__(self, cfg: GateConfig, *, mute_keeps_critical: bool = True) -> None:
         self._cfg = cfg
         self._muted = cfg.muted
+        self._mute_keeps_critical = mute_keeps_critical
         self._alerts: list[AgentAlert] = []
         self._active: dict[str, _ActiveEvent] = {}
         self._deferred: dict[str, _DeferredSignal] = {}
@@ -189,7 +190,9 @@ class EventGate:
         emitted_this_call: bool,
         announce_close: bool,
     ) -> tuple[GateDecision, bool]:
-        if self._muted:
+        if self._muted and not (
+            self._mute_keeps_critical and signal.priority is EventPriority.CRITICAL
+        ):
             if signal.phase is EventPhase.CLOSED:
                 self._cleanup_closed(signal.event_id)
             return self._decide(signal, GateOutcome.SUPPRESS, GateReason.MUTED, now), False

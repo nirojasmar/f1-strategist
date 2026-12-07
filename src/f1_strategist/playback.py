@@ -8,6 +8,7 @@ original de la captura, para que el resultado sea determinista.
 
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -26,6 +27,7 @@ from .config import (
     MetricsConfig,
     PilotConfig,
     StrategyConfig,
+    VoiceConfig,
 )
 from .events.engine import EventEngine
 from .events.types import EventsSnapshot
@@ -39,8 +41,17 @@ from .race_state import RaceState, RaceStateSnapshot
 from .receiver import Stats, StatsSnapshot
 from .strategy.engine import StrategyEngine
 from .strategy.types import StrategySnapshot
+from .voice.audio_in import MicCapture
+from .voice.audio_out import SystemAudioOutput
+from .voice.engine import VoiceEngine
+from .voice.ptt import PushToTalk
+from .voice.speech_manager import SpeechManager
+from .voice.stt import FakeRecognizer, WhisperCpuRecognizer
+from .voice.tts import create_synthesizer
 from .voice.types import VoiceSnapshot
 from .weekend_profile import WeekendProfile
+
+_LOGGER = logging.getLogger(__name__)
 
 _STOP = "stop"
 _RESTART = "restart"
@@ -54,6 +65,35 @@ class _PilotBundle:
 
     observed_at: float
     inputs: PilotInputs
+
+
+class _PlaybackPilotControl:
+    """Control del piloto para la reproducción: mudo, repetición y último mensaje."""
+
+    def __init__(self, session: PlaybackSession) -> None:
+        self._session = session
+
+    def set_muted(self, muted: bool) -> None:
+        self._session._event_engine.set_muted(muted)
+        self._session.set_voice(mute=muted)
+
+    def repeat_last(self) -> bool:
+        voice = getattr(self._session, "_voice", None)
+        if voice is not None:
+            return voice.repeat_last()
+        return False
+
+    def last_message(self) -> str | None:
+        messages = self._session.agent_snapshot().messages
+        if messages:
+            return messages[-1].text
+        voice = getattr(self._session, "_voice", None)
+        if voice is not None:
+            try:
+                return voice.voice_snapshot().last_spoken
+            except Exception:  # noqa: BLE001 - el último hablado es opcional
+                return None
+        return None
 
 
 class PlaybackSession:
@@ -74,6 +114,7 @@ class PlaybackSession:
         agent_config: AgentConfig | None = None,
         llm_config: LLMConfig | None = None,
         pilot_config: PilotConfig | None = None,
+        voice_config: VoiceConfig | None = None,
         agent_communicator: AgentCommunicator | None = None,
         clock: Callable[[], float] = time.monotonic,
         wait_timeout: Callable[[float | None], bool] | None = None,
@@ -86,7 +127,9 @@ class PlaybackSession:
         self._events_config = events_config or EventsConfig()
         self._gate_config = gate_config or GateConfig()
         agent_config = agent_config or AgentConfig()
+        self._agent_config = agent_config
         self._pilot_config = pilot_config or PilotConfig()
+        self._voice_config = voice_config
         self._agent = agent_communicator or build_communicator(
             agent_config,
             llm_config or LLMConfig(),
@@ -119,8 +162,11 @@ class PlaybackSession:
             evaluation_min_interval_s=self._strategy_config.evaluation_min_interval_s,
         )
         self._pilot_local = threading.local()
+        self._pilot_control = _PlaybackPilotControl(self)
         self._pilot = self._build_pilot()
         self._pilot_bundle = self._build_pilot_bundle(self._observed_at)
+        self._voice = self._build_voice()
+        self._voice_started = False
         self._stats = Stats()
         # Valida cabecera y metadatos ahora para que los errores sean inmediatos.
         CaptureReader(self.path)
@@ -144,6 +190,10 @@ class PlaybackSession:
             self._thread = threading.Thread(target=self._run, name="playback", daemon=True)
             thread = self._thread
         self._agent.start()
+        voice = self._voice
+        if voice is not None and not self._voice_started:
+            voice.start()
+            self._voice_started = True
         thread.start()
 
     def pause(self) -> None:
@@ -192,6 +242,10 @@ class PlaybackSession:
 
     def close(self) -> None:
         self.stop()
+        voice = self._voice
+        if voice is not None and self._voice_started:
+            voice.close()
+            self._voice_started = False
 
     def __enter__(self) -> PlaybackSession:
         self.play()
@@ -283,24 +337,34 @@ class PlaybackSession:
         """Último estado publicado por el comunicador del agente."""
         return self._agent.snapshot()
 
-    def ask_pilot(self, text: str) -> PilotAnswer:
+    def ask_pilot(self, text: str, *, source: str = "console") -> PilotAnswer:
         """Responde con la última telemetría reproducida."""
         with self._condition:
             pilot = self._pilot
             bundle = self._pilot_bundle
         self._pilot_local.bundle = bundle
         try:
-            return pilot.ask(text, now=bundle.observed_at)
+            answer = pilot.ask(text, now=bundle.observed_at)
         finally:
             self._pilot_local.bundle = None
+        voice = getattr(self, "_voice", None)
+        if voice is not None and source != "voice":
+            try:
+                voice.on_answer(answer)
+            except Exception:  # noqa: BLE001 - la voz no rompe la respuesta escrita
+                _LOGGER.exception("Unable to speak the playback pilot answer")
+        return answer
 
     def pilot_snapshot(self) -> PilotSnapshot:
         """Intercambios recientes y aclaración pendiente."""
         return self._pilot.snapshot()
 
     def voice_snapshot(self) -> VoiceSnapshot:
-        """Stub de V1: la voz se integra en V8."""
-        return VoiceSnapshot()
+        """Voz deshabilitada en reproducción salvo activación explícita."""
+        voice = getattr(self, "_voice", None)
+        if voice is None:
+            return VoiceSnapshot()
+        return voice.voice_snapshot()
 
     def set_voice(
         self,
@@ -309,7 +373,13 @@ class PlaybackSession:
         volume: float | None = None,
         rate: float | None = None,
     ) -> None:
-        """Stub de V1: la voz se integra en V8."""
+        if mute is not None:
+            event_engine = getattr(self, "_event_engine", None)
+            if event_engine is not None:
+                event_engine.set_muted(mute)
+        voice = getattr(self, "_voice", None)
+        if voice is not None:
+            voice.set_voice(mute=mute, volume=volume, rate=rate)
 
     def _build_pilot(self) -> PilotEngine:
         return PilotEngine(
@@ -317,9 +387,48 @@ class PlaybackSession:
             snapshots=self._pilot_inputs,
             followup=getattr(self._agent, "submit_followup", None),
             note_interaction=self._note_pilot_interaction,
+            control=self._pilot_control,
             metrics_config=self._config or MetricsConfig(),
             strategy_config=self._strategy_config,
         )
+
+    def _build_voice(self) -> VoiceEngine | None:
+        cfg = self._voice_config
+        if cfg is None or not cfg.enabled:
+            return None
+        try:
+            synth = create_synthesizer(cfg.tts_engine, voice=cfg.tts_voice, language=cfg.language)
+            output = SystemAudioOutput(cfg.output_device)
+            speech = SpeechManager(
+                cfg,
+                synth,
+                output,
+                mute_keeps_critical=self._agent_config.mute_keeps_critical,
+                followup_timeout_s=self._pilot_config.followup_timeout_s,
+            )
+            if cfg.stt_engine == "fake":
+                recognizer = FakeRecognizer(language=cfg.language)
+            else:
+                recognizer = WhisperCpuRecognizer(
+                    model_size=cfg.stt_model or "small",
+                    language=cfg.language,
+                    max_audio_s=cfg.max_utterance_s,
+                    no_speech_threshold=cfg.no_speech_threshold,
+                )
+            return VoiceEngine(
+                cfg,
+                self._pilot,
+                speech,
+                recognizer,
+                PushToTalk(cfg),
+                mic=MicCapture(cfg),
+                race_state=self.race_snapshot,
+                output=output,
+                ask_pilot=lambda text: self.ask_pilot(text, source="voice"),
+            )
+        except Exception:  # noqa: BLE001 - la voz es opcional en reproducción
+            _LOGGER.exception("Unable to build the playback voice engine")
+            return None
 
     def _build_pilot_bundle(self, observed_at: float) -> _PilotBundle:
         return _PilotBundle(observed_at, self._build_pilot_inputs())
@@ -399,6 +508,10 @@ class PlaybackSession:
             self._pilot_bundle = bundle
             self._observed_at = 0.0
             self._packets_parsed = 0
+        voice = getattr(self, "_voice", None)
+        if voice is not None:
+            voice.set_pilot(pilot)
+            voice.reset_session()
 
     def _play_once(self, seek_lap: int | None) -> str:
         reader = CaptureReader(self.path)
@@ -476,7 +589,14 @@ class PlaybackSession:
                     observed_at=observed_at,
                 ),
             )
-            self._agent.drain_records()
+            _, messages = self._agent.drain_records()
+            voice = self._voice
+            if voice is not None:
+                for item in messages:
+                    try:
+                        voice.on_agent_message(item)
+                    except Exception:  # noqa: BLE001 - la voz no detiene la reproducción
+                        _LOGGER.exception("Unable to speak a playback agent message")
             bundle = _PilotBundle(observed_at, self._build_pilot_inputs())
             with self._condition:
                 self._observed_at = observed_at

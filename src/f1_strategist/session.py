@@ -27,10 +27,17 @@ from .pilot.types import PilotAnswer, PilotExchange, PilotQuery, PilotSnapshot, 
 from .race_state import RaceState, RaceStateSnapshot
 from .receiver import Stats, StatsSnapshot, UdpReceiver
 from .recorder import _RACE_SESSION_TYPES, SessionRecorder, serialize_config
-from .store import SessionInfo, SessionStore
+from .store import SessionInfo, SessionStore, SpeechEventRecord, VoiceUtteranceRecord
 from .strategy.engine import StrategyEngine
 from .strategy.types import StrategySnapshot
-from .voice.types import VoiceSnapshot
+from .voice.audio_in import MicCapture
+from .voice.audio_out import SystemAudioOutput
+from .voice.engine import VoiceEngine
+from .voice.ptt import PushToTalk
+from .voice.speech_manager import SpeechManager
+from .voice.stt import FakeRecognizer, SpeechRecognizer, Utterance, WhisperCpuRecognizer
+from .voice.tts import create_synthesizer
+from .voice.types import SpeechEvent, SpeechPriority, VoiceSnapshot, VoiceState
 from .weekend_profile import WeekendProfile
 from .weekend_provider import resolve_weekend_profile
 
@@ -48,6 +55,35 @@ class _CompletionRecordingPilot(PilotEngine):
     ) -> None:
         super()._remember(query, answer, routed, now)
         self.completed = self._recent[-1]
+
+
+class _SessionPilotControl:
+    """Adapta el control del agente al núcleo sin acoplar el piloto a la sesión."""
+
+    def __init__(self, session: CaptureSession) -> None:
+        self._session = session
+
+    def set_muted(self, muted: bool) -> None:
+        self._session._event_engine.set_muted(muted)
+        self._session.set_voice(mute=muted)
+
+    def repeat_last(self) -> bool:
+        voice = getattr(self._session, "_voice", None)
+        if voice is not None:
+            return voice.repeat_last()
+        return False
+
+    def last_message(self) -> str | None:
+        messages = self._session.agent_snapshot().messages
+        if messages:
+            return messages[-1].text
+        voice = getattr(self._session, "_voice", None)
+        if voice is not None:
+            try:
+                return voice.voice_snapshot().last_spoken
+            except Exception:  # noqa: BLE001 - el último hablado es opcional
+                return None
+        return None
 
 
 class CaptureSession:
@@ -69,7 +105,10 @@ class CaptureSession:
         self._agent = agent_communicator or build_communicator(
             config.agent, config.llm, pilot=config.pilot
         )
+        self._pilot_control = _SessionPilotControl(self)
         self._pilot = self._build_pilot()
+        self._voice_error: str | None = None
+        self._voice = self._build_voice()
         self._queue: queue.Queue[CapturedPacket] = queue.Queue(maxsize=queue_size)
         self._receiver = UdpReceiver(config.telemetry, self._queue, self.stats)
         self._writer: CaptureWriter | None = None
@@ -131,6 +170,13 @@ class CaptureSession:
             target=self._consume, name="capture-consumer", daemon=True
         )
         self._agent.start()
+        voice = self._voice
+        if voice is not None:
+            try:
+                voice.start()
+            except Exception as exc:
+                _LOGGER.exception("Unable to start the voice engine")
+                self.stats.record_consumer_error(message("voice_error", error=str(exc)))
         self._consumer.start()
 
     def stop(self) -> None:
@@ -138,6 +184,13 @@ class CaptureSession:
         self._stop_consumer.set()
         if self._consumer is not None:
             self._consumer.join()
+        voice = self._voice
+        if voice is not None:
+            try:
+                voice.close()
+            except Exception as exc:
+                _LOGGER.exception("Unable to close the voice engine")
+                self.stats.record_consumer_error(message("voice_error", error=str(exc)))
         self._agent.stop()
         recorder = self._recorder
         if recorder is not None:
@@ -202,6 +255,13 @@ class CaptureSession:
                     metrics_config=self.config.metrics,
                     strategy_config=self.config.strategy,
                     pilot_record_text=self.config.pilot.record_text,
+                    voice_deterministic=(
+                        not self.config.voice.enabled
+                        or (
+                            self.config.voice.tts_engine == "fake"
+                            and self.config.voice.stt_engine == "fake"
+                        )
+                    ),
                 )
             except BaseException:
                 store.close()
@@ -340,12 +400,19 @@ class CaptureSession:
         """Último estado publicado por el comunicador del agente."""
         return self._agent.snapshot()
 
-    def ask_pilot(self, text: str) -> PilotAnswer:
+    def ask_pilot(self, text: str, *, source: str = "console") -> PilotAnswer:
         """Responde con la última telemetría sin esperar al LLM."""
         # Se conserva el motor de este intercambio: un cambio de sesión puede
         # reemplazarlo mientras la respuesta está en vuelo.
         pilot = self._pilot
-        answer = pilot.ask(text, now=time.monotonic())
+        answer = pilot.ask(text, now=time.monotonic(), source=source)
+        voice = self._voice
+        # La voz habla su propia pregunta al recibir la respuesta; el texto no.
+        if voice is not None and source != "voice":
+            try:
+                voice.on_answer(answer)
+            except Exception:
+                _LOGGER.exception("Unable to speak the pilot answer")
         recorder = self._recorder
         observed_at = self._last_observed_at
         if recorder is not None and observed_at is not None:
@@ -370,8 +437,15 @@ class CaptureSession:
         return self._pilot.snapshot()
 
     def voice_snapshot(self) -> VoiceSnapshot:
-        """Stub de V1: la voz se integra en V8."""
-        return VoiceSnapshot()
+        """Estado de la voz; deshabilitada salvo configuración explícita."""
+        voice = getattr(self, "_voice", None)
+        if voice is None:
+            if getattr(self, "_voice_error", None) is not None:
+                return VoiceSnapshot(
+                    state=VoiceState.ERROR, error=getattr(self, "_voice_error", None)
+                )
+            return VoiceSnapshot()
+        return voice.voice_snapshot()
 
     def set_voice(
         self,
@@ -380,7 +454,15 @@ class CaptureSession:
         volume: float | None = None,
         rate: float | None = None,
     ) -> None:
-        """Stub de V1: la voz se integra en V8."""
+        """Ajusta la voz en caliente; sin voz activa no hace nada."""
+        if mute is not None:
+            # El silencio de voz también silencia los avisos del agente (V17).
+            event_engine = getattr(self, "_event_engine", None)
+            if event_engine is not None:
+                event_engine.set_muted(mute)
+        voice = getattr(self, "_voice", None)
+        if voice is not None:
+            voice.set_voice(mute=mute, volume=volume, rate=rate)
 
     def _pilot_inputs(self) -> PilotInputs:
         return PilotInputs(
@@ -398,9 +480,100 @@ class CaptureSession:
             snapshots=self._pilot_inputs,
             followup=getattr(self._agent, "submit_followup", None),
             note_interaction=self._note_pilot_interaction,
+            control=self._pilot_control,
             metrics_config=self.config.metrics,
             strategy_config=self.config.strategy,
         )
+
+    def _build_voice(self) -> VoiceEngine | None:
+        cfg = self.config.voice
+        if not cfg.enabled:
+            return None
+        try:
+            synth = create_synthesizer(cfg.tts_engine, voice=cfg.tts_voice, language=cfg.language)
+            output = SystemAudioOutput(cfg.output_device)
+            speech = SpeechManager(
+                cfg,
+                synth,
+                output,
+                mute_keeps_critical=self.config.agent.mute_keeps_critical,
+                followup_timeout_s=self.config.pilot.followup_timeout_s,
+                on_event=self._on_speech_event,
+            )
+            recognizer: SpeechRecognizer
+            if cfg.stt_engine == "fake":
+                recognizer = FakeRecognizer(language=cfg.language)
+            else:
+                recognizer = WhisperCpuRecognizer(
+                    model_size=cfg.stt_model or "small",
+                    language=cfg.language,
+                    max_audio_s=cfg.max_utterance_s,
+                    no_speech_threshold=cfg.no_speech_threshold,
+                )
+            return VoiceEngine(
+                cfg,
+                self._pilot,
+                speech,
+                recognizer,
+                PushToTalk(cfg),
+                mic=MicCapture(cfg),
+                race_state=self.race_snapshot,
+                output=output,
+                ask_pilot=lambda text: self.ask_pilot(text, source="voice"),
+                on_utterance=self._on_voice_utterance,
+                on_error=self._on_voice_error,
+            )
+        except Exception as exc:
+            _LOGGER.exception("Unable to build the voice engine")
+            self._voice_error = str(exc)
+            self.stats.record_consumer_error(message("voice_error", error=str(exc)))
+            return None
+
+    def _on_voice_utterance(self, utterance: Utterance, action: str, query_id: str | None) -> None:
+        """Guarda en SQLite la pregunta reconocida y la acción tomada."""
+        recorder = self._recorder
+        observed_at = self._last_observed_at
+        if recorder is None or observed_at is None:
+            return
+        record = VoiceUtteranceRecord(
+            utterance_id=utterance.utterance_id,
+            confidence=utterance.confidence,
+            duration_s=utterance.duration_s,
+            stt_s=utterance.stt_s,
+            language=utterance.language,
+            text=utterance.text,
+            action=action,
+            query_id=query_id,
+        )
+        recorder.record_voice((record,), (), observed_at)
+
+    def _on_speech_event(self, event: SpeechEvent) -> None:
+        """Guarda el resultado de cada locución con su prioridad y origen."""
+        recorder = self._recorder
+        observed_at = self._last_observed_at
+        voice = getattr(self, "_voice", None)
+        if recorder is None or observed_at is None or voice is None:
+            return
+        priority, alert_id, query_id = voice.speech_meta(event.speech_id) or (
+            SpeechPriority.ANSWER,
+            None,
+            None,
+        )
+        record = SpeechEventRecord(
+            speech_id=event.speech_id,
+            priority=priority.value,
+            outcome=event.outcome.value,
+            first_audio_s=event.first_audio_s,
+            total_s=event.total_s,
+            alert_id=alert_id,
+            query_id=query_id,
+            error=event.error,
+        )
+        recorder.record_voice((), (record,), observed_at)
+
+    def _on_voice_error(self, error: str) -> None:
+        """Un fallo de micrófono o STT deja diagnóstico sin parar la captura."""
+        self._record_error(message("voice_error", error=error))
 
     def _note_pilot_interaction(self, now: float) -> None:
         self._event_engine.note_pilot_interaction(
@@ -413,6 +586,12 @@ class CaptureSession:
             try:
                 packet = self._queue.get(timeout=0.25)
             except queue.Empty:
+                voice = self._voice
+                if voice is not None:
+                    try:
+                        voice.tick(time.monotonic())
+                    except Exception:
+                        _LOGGER.exception("Unexpected error while ticking push-to-talk")
                 continue
 
             self._check_recorder_state()
@@ -441,6 +620,13 @@ class CaptureSession:
                     observed_at = packet.recv_monotonic
                     if observed_at is None:
                         observed_at = time.monotonic()
+                    voice = self._voice
+                    if voice is not None:
+                        try:
+                            voice.on_packet(parsed_packet, now_s=observed_at)
+                            voice.tick(observed_at)
+                        except Exception:
+                            _LOGGER.exception("Unexpected error while handling push-to-talk")
                     previous_state = self._race_state.snapshot()
                     self._race_state.apply(parsed_packet, observed_at)
                     state_snapshot = self._race_state.snapshot()
@@ -480,6 +666,10 @@ class CaptureSession:
                             # La sesión anterior termina aquí: no debe publicar más allá.
                             self._agent.reset()
                             self._pilot = self._build_pilot()
+                            voice = self._voice
+                            if voice is not None:
+                                voice.set_pilot(self._pilot)
+                                voice.reset_session()
                             self._weekend_profile = None
                             self._metrics_engine.set_profile(None)
                             self._strategy_engine.set_profile(None)
@@ -583,6 +773,13 @@ class CaptureSession:
                                 ),
                             )
                             calls, messages = self._agent.drain_records()
+                            voice = self._voice
+                            if voice is not None:
+                                for item in messages:
+                                    try:
+                                        voice.on_agent_message(item)
+                                    except Exception:
+                                        _LOGGER.exception("Unable to speak an agent message")
                             recorder = self._recorder
                             if recorder is not None and (calls or messages):
                                 recorder.record_agent(calls, messages, observed_at)

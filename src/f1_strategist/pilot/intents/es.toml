@@ -44,6 +44,7 @@ negative = [
     "parada",
     "boxes",
     "sector",
+    "posicion real",
     "compuesto",
     "aguantan",
     "desgaste",
@@ -92,6 +93,21 @@ negative = [
     "neumaticos",
     "combustible",
     "gasolina",
+    "hace cuanto paro",
+    "hace cuanto salio de boxes",
+    "cuando fue la ultima parada",
+    "cuando fue su ultima parada",
+    "ultima parada",
+    "desde su ultima parada",
+    "desde la ultima parada",
+    "cuantas paradas ha hecho",
+    "cuantas paradas hizo",
+    "ha parado",
+    "ha hecho su parada",
+    "esta en boxes",
+    "sigue en boxes",
+    "posicion real",
+    "posicion tras las paradas",
 ]
 
 [intents.ask_strategy.phrases]
@@ -491,4 +507,114 @@ negative = [
 "chubascos" = 0.6
 "tormenta" = 0.7
 "paraguas" = 0.6
-"escampa" = 0.8
+
+[intents.agent_control]
+negative = [
+    "de que habla",
+    "de que hablan",
+    "sobre que habla",
+]
+
+[intents.agent_control.phrases]
+"dejame manejar" = 1.0
+"silencio" = 1.0
+"calla" = 1.0
+"callate" = 1.0
+"puedes hablar" = 1.0
+"ya puedes hablar" = 1.0
+"habla" = 0.9
+"hablame" = 0.9
+"activa el ingeniero" = 1.0
+"repite" = 1.0
+"dilo otra vez" = 1.0
+
+[intents.last_pit_status]
+negative = [
+    "vamos a parar",
+    "debemos parar",
+    "tenemos que parar",
+    "si paro",
+    "si paramos",
+    "parar ahora",
+    "entramos a boxes",
+    "entrar a boxes",
+    "no ha parado",
+]
+
+[intents.last_pit_status.phrases]
+"hace cuanto paro" = 1.0
+"hace cuanto salio de boxes" = 1.0
+"cuando fue la ultima parada" = 1.0
+"cuando fue su ultima parada" = 1.0
+"desde su ultima parada" = 0.95
+"desde la ultima parada" = 0.95
+"ultima parada" = 0.9
+"ha parado" = 0.9
+"ha hecho su parada" = 0.9
+"cuantas paradas ha hecho" = 0.9
+"cuantas paradas hizo" = 0.9
+"esta en boxes" = 0.9
+"sigue en boxes" = 0.9
+
+[intents.last_pit_status.keywords]
+"parada" = 0.5
+"paro" = 0.55
+"parado" = 0.5
+"boxes" = 0.45
+"pit" = 0.45
+
+[intents.projected_position]
+
+[intents.projected_position.phrases]
+"cual es mi posicion real" = 1.0
+"mi posicion real" = 1.0
+"posicion real" = 0.95
+"posicion real tras las paradas" = 1.0
+"posicion despues de las paradas" = 1.0
+"posicion con paradas obligatorias" = 1.0
+"posicion final con paradas obligatorias" = 1.0
+"posicion proyectada" = 1.0
+"posicion tras las paradas" = 0.95
+"donde estare despues de las paradas" = 1.0
+
+[intents.track_drying]
+negative = [
+    "va a llover",
+    "probabilidad de lluvia",
+    "temperatura",
+]
+
+[intents.track_drying.phrases]
+"en cuanto escampa" = 1.0
+"cuanto escampa" = 0.98
+"cuando escampa" = 0.98
+"cuando deja de llover" = 1.0
+"cuando para la lluvia" = 1.0
+"cuando se seca la pista" = 1.0
+"cuando se seca" = 0.9
+"deja de llover" = 0.95
+"para la lluvia" = 0.95
+"fin de la lluvia" = 0.95
+
+[intents.track_drying.keywords]
+"escampa" = 0.9
+"secar" = 0.6
+
+[intents.target_lap_time]
+
+[intents.target_lap_time.phrases]
+"que crono necesito" = 0.95
+"crono necesito" = 0.9
+"que tiempo necesito" = 0.9
+"tiempo necesito para alcanzar" = 0.95
+"que vuelta necesito" = 0.85
+"que ritmo necesito" = 0.8
+"tiempo a batir" = 0.85
+"crono para alcanzar" = 0.9
+"crono para coger" = 0.9
+
+[intents.target_lap_time.keywords]
+"crono" = 0.6
+"alcanzar" = 0.5
+"coger" = 0.4
+"batir" = 0.5

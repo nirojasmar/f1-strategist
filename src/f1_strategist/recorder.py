@@ -25,6 +25,7 @@ from .fingerprint import (
     GateFingerprintAccumulator,
     PilotFingerprintAccumulator,
     RunInfo,
+    VoiceFingerprintAccumulator,
     build_run_info,
     compute_capture_fingerprint,
     compute_strategy_fingerprint,
@@ -45,6 +46,7 @@ from .store import (
     Participant,
     SessionInfo,
     SessionStore,
+    SpeechEventRecord,
     StoredAgentMessage,
     StoredDetectedEvent,
     StoredError,
@@ -52,13 +54,17 @@ from .store import (
     StoredGateDecision,
     StoredLLMCall,
     StoredPilotQuery,
+    StoredSpeechEvent,
     StoredStrategyEvaluation,
+    StoredVoiceUtterance,
     StoreError,
     TyreInventorySnapshot,
+    VoiceUtteranceRecord,
 )
 from .store.sqlite_store import InventoryKind, SessionSource
 from .strategy.engine import StrategyEngine
 from .strategy.types import StrategyRecommendation, StrategySnapshot
+from .voice.types import SpeechEvent, Utterance
 from .weekend_profile import WeekendProfile
 from .weekend_provider import profiles_for_capture
 
@@ -125,6 +131,12 @@ class RecorderStore(Protocol):
 
     def add_pilot_queries(self, session_id: int, queries: Iterable[StoredPilotQuery]) -> None: ...
 
+    def add_voice_utterances(
+        self, session_id: int, utterances: Iterable[StoredVoiceUtterance]
+    ) -> None: ...
+
+    def add_speech_events(self, session_id: int, events: Iterable[StoredSpeechEvent]) -> None: ...
+
 
 def _enum_value(value: object) -> str:
     raw = getattr(value, "value", value)
@@ -162,6 +174,8 @@ class _Batch:
     llm_calls: tuple[StoredLLMCall, ...] = ()
     agent_messages: tuple[StoredAgentMessage, ...] = ()
     pilot_queries: tuple[StoredPilotQuery, ...] = ()
+    voice_utterances: tuple[StoredVoiceUtterance, ...] = ()
+    speech_events: tuple[StoredSpeechEvent, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +231,7 @@ class SessionRecorder:
         default_profile: tuple[str, str] | None = None,
         strategy_config: StrategyConfig | None = None,
         pilot_record_text: bool = True,
+        voice_deterministic: bool = False,
     ) -> None:
         self._store = store
         self._config = config
@@ -231,6 +246,7 @@ class SessionRecorder:
         )
         self._default_profile = default_profile
         self._pilot_record_text = pilot_record_text
+        self._voice_deterministic = voice_deterministic
         self._profiles: dict[int, tuple[str, str]] = {}
         self._lock = threading.Lock()
         self._queue: queue.Queue[_Batch | _Barrier | _Stop] = queue.Queue(maxsize=config.queue_size)
@@ -277,6 +293,9 @@ class SessionRecorder:
         self._agent_fingerprint = AgentFingerprintAccumulator()
         self._pilot_seq = 0
         self._pilot_fingerprint = PilotFingerprintAccumulator()
+        self._voice_utterance_seq = 0
+        self._speech_event_seq = 0
+        self._voice_fingerprint = VoiceFingerprintAccumulator()
         self._last_strategy_lap: int | None = None
         self._last_strategy_revision: int | None = None
         self._last_strategy_inputs_hash: str | None = None
@@ -752,6 +771,99 @@ class SessionRecorder:
         except Exception as exc:  # noqa: BLE001 - el grabador nunca detiene la captura
             self._remember_error(exc)
 
+    def record_voice(
+        self,
+        utterances: Iterable[VoiceUtteranceRecord | Utterance],
+        events: Iterable[SpeechEventRecord | SpeechEvent],
+        observed_at: float,
+    ) -> None:
+        """Encola preguntas reconocidas y resultados de habla sin bloquear al consumidor."""
+        try:
+            utterance_values = tuple(utterances)
+            event_values = tuple(events)
+            if not utterance_values and not event_values:
+                return
+            if not math.isfinite(observed_at):
+                raise ValueError("observed_at debe ser finito")
+            with self._lock:
+                info = self._producer_info
+                uid = self._session_uid
+                if info is None or uid is None:
+                    return
+                utterance_start = self._voice_utterance_seq
+                event_start = self._speech_event_seq
+                utterance_rows = tuple(
+                    StoredVoiceUtterance(
+                        seq=utterance_start + index,
+                        t_sim_s=observed_at,
+                        utterance_id=item.utterance_id,
+                        confidence=item.confidence,
+                        duration_s=item.duration_s,
+                        stt_s=item.stt_s,
+                        language=item.language,
+                        text=item.text if self._pilot_record_text else None,
+                        action=getattr(item, "action", None),
+                        query_id=getattr(item, "query_id", None),
+                    )
+                    for index, item in enumerate(utterance_values, 1)
+                )
+                event_rows = tuple(
+                    StoredSpeechEvent(
+                        seq=event_start + index,
+                        t_sim_s=observed_at,
+                        speech_id=item.speech_id,
+                        priority=getattr(item, "priority", "unknown"),
+                        outcome=item.outcome,
+                        first_audio_s=item.first_audio_s,
+                        total_s=item.total_s,
+                        alert_id=getattr(item, "alert_id", None),
+                        query_id=getattr(item, "query_id", None),
+                        error=item.error,
+                    )
+                    for index, item in enumerate(event_values, 1)
+                )
+                fingerprint_state = self._voice_fingerprint
+                if self._voice_deterministic:
+                    fingerprint_state = self._voice_fingerprint.copy()
+                    fingerprint_state.add((*utterance_rows, *event_rows))
+                    info = replace(info, voice_fingerprint=fingerprint_state.fingerprint)
+                batch = _Batch(
+                    session_uid=uid,
+                    session_info=info,
+                    participants=(),
+                    laps=(),
+                    events=(),
+                    metrics=(),
+                    errors=(),
+                    incomplete=self._writer_incomplete or uid in self._dropped_by_uid,
+                    # Bajo el lock, sin volver a pedirlo (no es reentrante).
+                    incomplete_uids=frozenset(self._dropped_by_uid),
+                    voice_utterances=utterance_rows,
+                    speech_events=event_rows,
+                )
+                if not self._block_when_full:
+                    # Secuencia y encolado atómicos: dos hilos no pueden repetir seq.
+                    try:
+                        self._queue.put_nowait(batch)
+                    except queue.Full:
+                        self._dropped_by_uid[uid] = self._dropped_by_uid.get(uid, 0) + 1
+                        return
+                    self._voice_utterance_seq = utterance_start + len(utterance_rows)
+                    self._speech_event_seq = event_start + len(event_rows)
+                    self._voice_fingerprint = fingerprint_state
+                    self._producer_info = info
+                    return
+            # La ingesta offline no pierde datos: libera el lock mientras espera.
+            self._queue.put(batch)
+            with self._lock:
+                if self._session_uid == uid:
+                    self._voice_utterance_seq = utterance_start + len(utterance_rows)
+                    self._speech_event_seq = event_start + len(event_rows)
+                    self._voice_fingerprint = fingerprint_state
+                    self._producer_info = info
+        except Exception as exc:  # noqa: BLE001 - el grabador nunca detiene la captura
+            self._remember_error(exc)
+
     def flush(self, timeout: float) -> bool:
         """Espera, con límite, a que el escritor confirme todo el trabajo encolado."""
         if not math.isfinite(timeout) or timeout <= 0:
@@ -952,6 +1064,9 @@ class SessionRecorder:
         self._agent_fingerprint = AgentFingerprintAccumulator()
         self._pilot_seq = 0
         self._pilot_fingerprint = PilotFingerprintAccumulator()
+        self._voice_utterance_seq = 0
+        self._speech_event_seq = 0
+        self._voice_fingerprint = VoiceFingerprintAccumulator()
         self._last_strategy_lap = None
         self._last_strategy_revision = None
         self._last_strategy_inputs_hash = None
@@ -1359,6 +1474,10 @@ class SessionRecorder:
             self._store.add_agent_messages(session_id, batch.agent_messages)
         if batch.pilot_queries:
             self._store.add_pilot_queries(session_id, batch.pilot_queries)
+        if batch.voice_utterances:
+            self._store.add_voice_utterances(session_id, batch.voice_utterances)
+        if batch.speech_events:
+            self._store.add_speech_events(session_id, batch.speech_events)
         return created_session_id
 
     def _close_current(
@@ -1463,6 +1582,8 @@ class _IngestCollector:
         profiles_by_uid: Mapping[int, WeekendProfile],
         agent: AgentCommunicator | None = None,
         pending_pilot: Iterable[tuple[float, PilotExchange]] = (),
+        pending_voice_utterances: Iterable[tuple[float, VoiceUtteranceRecord]] = (),
+        pending_speech_events: Iterable[tuple[float, SpeechEventRecord]] = (),
     ) -> None:
         self.engine = engine
         self.strategy_engine = strategy_engine
@@ -1478,12 +1599,23 @@ class _IngestCollector:
         self.last_header: PacketHeader | None = None
         self.event_evaluation_failed = False
         self._pending_pilot = sorted(pending_pilot, key=lambda item: item[0])
+        self._pending_utterances = sorted(pending_voice_utterances, key=lambda item: item[0])
+        self._pending_speech = sorted(pending_speech_events, key=lambda item: item[0])
 
     def dispatch_pilot(self, upto: float) -> None:
         """Graba las preguntas del guion que ya llegaron a su instante."""
         while self._pending_pilot and self._pending_pilot[0][0] <= upto:
             observed_at, exchange = self._pending_pilot.pop(0)
             self.recorder.record_pilot((exchange,), observed_at)
+
+    def dispatch_voice(self, upto: float) -> None:
+        """Graba las preguntas y avisos de voz que ya llegaron a su instante."""
+        while self._pending_utterances and self._pending_utterances[0][0] <= upto:
+            observed_at, record = self._pending_utterances.pop(0)
+            self.recorder.record_voice((record,), (), observed_at)
+        while self._pending_speech and self._pending_speech[0][0] <= upto:
+            observed_at, record = self._pending_speech.pop(0)
+            self.recorder.record_voice((), (record,), observed_at)
 
     def apply(self, packet: ParsedPacket, observed_at: float) -> None:
         previous_state = self.state.snapshot()
@@ -1496,6 +1628,7 @@ class _IngestCollector:
         if session_changed:
             # El grabador todavía tiene la sesión anterior: sus preguntas van ahí.
             self.dispatch_pilot(observed_at)
+            self.dispatch_voice(observed_at)
         if (
             session_changed
             and self.last_observed_at is not None
@@ -1558,6 +1691,7 @@ class _IngestCollector:
             header=packet.header,
         )
         self.dispatch_pilot(observed_at)
+        self.dispatch_voice(observed_at)
         evaluation = self.event_engine.last_evaluation
         if evaluation is not None:
             self.recorder.record_events(evaluation.signals, evaluation.decisions, observed_at)
@@ -1586,10 +1720,15 @@ def ingest_capture(
     *,
     replace: bool = False,
     pilot_exchanges: Iterable[tuple[float, PilotExchange]] = (),
+    voice_utterances: Iterable[tuple[float, VoiceUtteranceRecord]] = (),
+    speech_events: Iterable[tuple[float, SpeechEventRecord]] = (),
+    voice_deterministic: bool = False,
 ) -> IngestResult:
     """Reproduce una captura y guarda en el almacén la misma sesión que exporta métricas."""
     app_config = _resolve_config(config)
     exchanges = tuple(pilot_exchanges)
+    utterances = tuple(voice_utterances)
+    spoken_events = tuple(speech_events)
     run_info = build_run_info(app_config, path)
     existing = _find_ingested(store, run_info)
     if existing is not None and not replace:
@@ -1616,6 +1755,7 @@ def ingest_capture(
         metrics_config=app_config.metrics,
         strategy_config=app_config.strategy,
         pilot_record_text=app_config.pilot.record_text,
+        voice_deterministic=voice_deterministic,
     )
     agent = build_communicator(
         app_config.agent,
@@ -1632,6 +1772,8 @@ def ingest_capture(
         profiles_by_uid=registered_profiles,
         agent=agent,
         pending_pilot=exchanges,
+        pending_voice_utterances=utterances,
+        pending_speech_events=spoken_events,
     )
     offline: OfflineResult | None = None
     metrics: MetricsSnapshot | None = None
@@ -1658,6 +1800,7 @@ def ingest_capture(
             run_info=run_info,
         )
         collector.dispatch_pilot(math.inf)
+        collector.dispatch_voice(math.inf)
     finally:
         agent.stop()
         calls, messages = agent.drain_records()

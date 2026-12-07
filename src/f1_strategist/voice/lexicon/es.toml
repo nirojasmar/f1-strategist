@@ -1,0 +1,25 @@
+language = "es"
+
+# Pronunciación para el TTS en español. Las claves se comparan sin acentos ni
+# mayúsculas; el valor es el texto que se habla. Una palabra sin entrada se deja
+# tal cual.
+[terms]
+"hamilton" = "jámilton"
+"verstappen" = "verstapen"
+"leclerc" = "lecler"
+"perez" = "pérez"
+"norris" = "nóris"
+"russell" = "rásell"
+"gasly" = "gasli"
+"ocon" = "ocón"
+"drs" = "de erre ese"
+"ers" = "e erre ese"
+"vsc" = "uve ese ce"
+"sc" = "ese ce"
+"mguk" = "eme ge u ka"
+"mguh" = "eme ge u hache"
+"mgu-k" = "eme ge u ka"
+"mgu-h" = "eme ge u hache"
+"undercut" = "ander cut"
+"overcut" = "over cut"
+"safety" = "seifti"

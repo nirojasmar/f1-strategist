@@ -281,8 +281,39 @@ def _fake_router(
         "combustible le queda a sterling" in norm or "danos tiene el coche de verano" in norm
     ):
         intent, confidence = Intent.UNKNOWN, 0.2
+    elif norm in {
+        "dejame manejar",
+        "silencio",
+        "calla",
+        "callate",
+        "puedes hablar",
+        "ya puedes hablar",
+        "habla",
+        "hablame",
+        "activa el ingeniero",
+        "repite",
+        "dilo otra vez",
+    }:
+        intent, confidence = Intent.AGENT_CONTROL, 0.95
+    elif "crono" in norm or ("tiempo" in norm and ("batir" in norm or "alcanzar" in norm)):
+        intent, confidence = Intent.TARGET_LAP_TIME, 0.93
     elif "undercut" in norm:
         intent, confidence = Intent.PIT_UNDERCUT, 0.95
+    elif any(
+        k in norm
+        for k in (
+            "hace cuanto paro",
+            "hace cuanto salio de boxes",
+            "ultima parada",
+            "ha parado",
+            "ha hecho su parada",
+            "cuantas paradas ha hecho",
+            "cuantas paradas hizo",
+            "esta en boxes",
+            "sigue en boxes",
+        )
+    ):
+        intent, confidence = Intent.LAST_PIT_STATUS, 0.93
     elif any(
         k in norm
         for k in (
@@ -327,6 +358,17 @@ def _fake_router(
     elif any(
         k in norm
         for k in (
+            "escampa",
+            "deja de llover",
+            "para la lluvia",
+            "se seca la pista",
+            "seca la pista",
+        )
+    ):
+        intent, confidence = Intent.TRACK_DRYING, 0.91
+    elif any(
+        k in norm
+        for k in (
             "llover",
             "lluvia",
             "prevision",
@@ -336,7 +378,6 @@ def _fake_router(
             "temperatura",
             "intermedios",
             "pronostico",
-            "escampa",
         )
     ):
         intent, confidence = Intent.WEATHER_FORECAST, 0.91
@@ -388,6 +429,8 @@ def _fake_router(
         )
     ):
         intent, confidence = Intent.TYRE_LIFE, 0.92
+    elif "posicion real" in norm:
+        intent, confidence = Intent.PROJECTED_POSITION, 0.95
     elif any(
         k in norm
         for k in (
@@ -435,16 +478,7 @@ def test_pilot_questions_dataset_meets_minimum_counts_and_covers_all_intents() -
     assert len(dataset.ambiguous) >= 15
     assert len(dataset.dialogue_sequences) >= 10
 
-    pending = {
-        Intent.AGENT_CONTROL,
-        Intent.LAST_PIT_STATUS,
-        Intent.PROJECTED_POSITION,
-        Intent.TRACK_DRYING,
-        Intent.TARGET_LAP_TIME,
-    }
-    expected_intents = {
-        intent for intent in Intent if intent is not Intent.UNKNOWN and intent not in pending
-    }
+    expected_intents = {intent for intent in Intent if intent is not Intent.UNKNOWN}
     covered_intents = {case.expected_intent for case in dataset.in_scope}
     assert covered_intents == expected_intents
 

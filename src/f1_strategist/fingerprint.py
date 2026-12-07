@@ -27,8 +27,24 @@ FINGERPRINT_SCHEMA_VERSION = 1
 GATE_FINGERPRINT_SCHEMA_VERSION = 1
 AGENT_FINGERPRINT_SCHEMA_VERSION = 1
 PILOT_FINGERPRINT_SCHEMA_VERSION = 1
+VOICE_FINGERPRINT_SCHEMA_VERSION = 1
 
 _IGNORED_KEYS = frozenset({"capture_path"})
+
+#: Campos volátiles o identificadores que no deben alterar la huella de voz.
+_VOICE_VOLATILE_KEYS = frozenset(
+    {
+        "seq",
+        "t_sim_s",
+        "utterance_id",
+        "speech_id",
+        "query_id",
+        "alert_id",
+        "stt_s",
+        "first_audio_s",
+        "total_s",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +140,13 @@ def compute_pilot_fingerprint(exchanges: Iterable[object]) -> str:
     return accumulator.fingerprint
 
 
+def compute_voice_fingerprint(records: Iterable[object]) -> str:
+    """Huella determinista de la voz, sin relojes, identificadores ni latencias."""
+    accumulator = VoiceFingerprintAccumulator()
+    accumulator.add(records)
+    return accumulator.fingerprint
+
+
 class _RecordFingerprintAccumulator:
     """Bounded-memory, order-independent accumulator for persisted records."""
 
@@ -144,11 +167,15 @@ class _RecordFingerprintAccumulator:
 
     def add(self, records: Iterable[object]) -> None:
         for record in records:
-            encoded = _canonical_json(_gate_value(record)).encode("utf-8")
+            encoded = _canonical_json(self._value(record)).encode("utf-8")
             digest = int.from_bytes(hashlib.sha256(encoded).digest(), "big")
             self._count += 1
             self._xor ^= digest
             self._sum = (self._sum + digest) % (1 << 256)
+
+    @staticmethod
+    def _value(record: object) -> Any:
+        return _gate_value(record)
 
     @property
     def fingerprint(self) -> str:
@@ -169,6 +196,18 @@ class GateFingerprintAccumulator(_RecordFingerprintAccumulator):
 class AgentFingerprintAccumulator(_RecordFingerprintAccumulator):
     __slots__ = ()
     _schema_version = AGENT_FINGERPRINT_SCHEMA_VERSION
+
+
+class VoiceFingerprintAccumulator(_RecordFingerprintAccumulator):
+    __slots__ = ()
+    _schema_version = VOICE_FINGERPRINT_SCHEMA_VERSION
+
+    @staticmethod
+    def _value(record: object) -> Any:
+        value = _gate_value(record)
+        if not isinstance(value, dict):
+            return value
+        return {key: item for key, item in value.items() if key not in _VOICE_VOLATILE_KEYS}
 
 
 class PilotFingerprintAccumulator:
