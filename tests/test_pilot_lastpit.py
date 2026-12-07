@@ -6,6 +6,8 @@ from f1_strategist.config import PilotConfig
 from f1_strategist.metrics.engine import MetricsSnapshot
 from f1_strategist.metrics.history import LapHistorySnapshot, LapRecord
 from f1_strategist.metrics.types import Quality
+from f1_strategist.pilot.entities import DriverDirectory
+from f1_strategist.pilot.router import route
 from f1_strategist.pilot.tools_lastpit import last_pit_status
 from f1_strategist.pilot.types import (
     EntityRef,
@@ -238,3 +240,76 @@ def test_compound_and_age_fall_back_to_latest_record() -> None:
 
     assert _fact(result, "last_pit.compound") == "hard"
     assert _fact(result, "last_pit.tyre_age_laps") == 2
+
+
+def test_real_router_resolves_hamilton_for_last_pit() -> None:
+    cars = (_car(0, "Adrian Vance"), _car(1, "Lewis Hamilton"))
+    inputs = _inputs(cars)
+    drivers = DriverDirectory.from_state(inputs.state)
+
+    routed = route(
+        "¿Hace cuánto paró Hamilton?",
+        language="es",
+        drivers=drivers,
+        dialogue=None,
+        cfg=PilotConfig(),
+        now=1.0,
+    )
+
+    assert routed.intent is Intent.LAST_PIT_STATUS
+    assert routed.entities[0].car_index == 1
+
+
+def test_ambiguous_rival_asks_for_clarification() -> None:
+    cars = (_car(0, "Adrian Vance"), _car(1, "Leo Marchetti"), _car(2, "Leo Marchand"))
+    inputs = _inputs(cars)
+    drivers = DriverDirectory.from_state(inputs.state)
+
+    routed = route(
+        "¿Hace cuánto paró Leo?",
+        language="es",
+        drivers=drivers,
+        dialogue=None,
+        cfg=PilotConfig(),
+        now=1.0,
+    )
+
+    assert routed.intent is Intent.LAST_PIT_STATUS
+    assert routed.clarification is not None
+
+
+def test_missing_lap_time_since_exit_is_not_invented() -> None:
+    car = _car(1, "Hugo Sterling", current_lap=4)
+    records = {
+        1: (
+            _lap(1, 1),
+            _lap(1, 2, pit_exit=True),
+            replace(_lap(1, 3), lap_time_s=None),
+            replace(_lap(1, 4), lap_time_s=None),
+        )
+    }
+
+    result = last_pit_status(_routed(1), _inputs((_car(0), car), records, current_lap=4))
+
+    assert _fact(result, "last_pit.laps_since_exit") == 2
+    assert not _has_fact(result, "last_pit.elapsed_min")
+    assert "last_pit.elapsed_min" in result.missing
+    assert result.quality is Quality.LOW
+
+
+def test_partial_lap_times_since_exit_are_not_invented() -> None:
+    car = _car(1, "Hugo Sterling", current_lap=5)
+    records = {
+        1: (
+            _lap(1, 1),
+            _lap(1, 2, pit_exit=True),
+            _lap(1, 3),
+            replace(_lap(1, 4), lap_time_s=None),
+            replace(_lap(1, 5), lap_time_s=None),
+        )
+    }
+
+    result = last_pit_status(_routed(1), _inputs((_car(0), car), records, current_lap=5))
+
+    assert not _has_fact(result, "last_pit.elapsed_min")
+    assert "last_pit.elapsed_min" in result.missing

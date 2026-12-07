@@ -8,6 +8,9 @@ from f1_strategist.config import PilotConfig
 from f1_strategist.metrics.engine import MetricsSnapshot
 from f1_strategist.metrics.history import LapHistorySnapshot, LapRecord
 from f1_strategist.metrics.types import Quality
+from f1_strategist.pilot.answers import compose_answer
+from f1_strategist.pilot.entities import DriverDirectory
+from f1_strategist.pilot.router import route
 from f1_strategist.pilot.tools_target import target_lap_time
 from f1_strategist.pilot.types import (
     EntityRef,
@@ -298,3 +301,117 @@ def test_qualifying_without_own_lap_is_partial() -> None:
     assert result.quality is Quality.LOW
     assert "target.player.best_lap_s" in result.missing
     assert _has_fact(result, "target.lap_time_s")
+
+
+def test_real_router_resolves_sample_25_piastri() -> None:
+    cars = (
+        _car(0, "Adrian Vance", position=4, delta_to_leader_ms=10_000),
+        _car(1, "Oscar Piastri", position=1),
+    )
+    inputs = _inputs(cars)
+    drivers = DriverDirectory.from_state(inputs.state)
+
+    routed = route(
+        "¿Qué crono necesito para alcanzar a Piastri?",
+        language="es",
+        drivers=drivers,
+        dialogue=None,
+        cfg=PilotConfig(),
+        now=1.0,
+    )
+
+    assert routed.intent is Intent.TARGET_LAP_TIME
+    assert routed.entities[0].car_index == 1
+
+
+def test_ambiguous_rival_asks_for_clarification() -> None:
+    cars = (
+        _car(0, "Adrian Vance", position=4, delta_to_leader_ms=10_000),
+        _car(1, "Leo Marchetti", position=2, delta_to_leader_ms=5_000),
+        _car(2, "Leo Marchand", position=3, delta_to_leader_ms=7_000),
+    )
+    inputs = _inputs(cars)
+    drivers = DriverDirectory.from_state(inputs.state)
+
+    routed = route(
+        "¿Qué crono necesito para alcanzar a Leo?",
+        language="es",
+        drivers=drivers,
+        dialogue=None,
+        cfg=PilotConfig(),
+        now=1.0,
+    )
+
+    assert routed.intent is Intent.TARGET_LAP_TIME
+    assert routed.clarification is not None
+
+
+def test_leader_has_zero_gap_and_can_be_targeted() -> None:
+    player = _car(0, "Adrian Vance", position=2, delta_to_leader_ms=5_000, age=5)
+    leader = _car(1, "Leader", position=1, delta_to_leader_ms=None, age=5)
+    records = {
+        0: (_lap(0, 1, 90.0, tyre_age_start=0), _lap(0, 2, 90.0, tyre_age_start=1)),
+        1: (_lap(1, 1, 89.0, tyre_age_start=0), _lap(1, 2, 89.0, tyre_age_start=1)),
+    }
+
+    result = target_lap_time(_routed(1), _inputs((player, leader), records))
+
+    assert result.quality is Quality.OK
+    assert _fact(result, "target.interval_s") == pytest.approx(5.0)
+    assert _fact(result, "target.lap_time_s") == pytest.approx(88.0)
+
+
+def test_rival_already_behind_is_answered_explicitly() -> None:
+    player = _car(0, "Adrian Vance", position=2, delta_to_leader_ms=5_000, age=5)
+    rival = _car(1, "Rival", position=6, delta_to_leader_ms=20_000, age=5)
+    records = {
+        0: (_lap(0, 1, 90.0), _lap(0, 2, 90.0)),
+        1: (_lap(1, 1, 90.0), _lap(1, 2, 90.0)),
+    }
+
+    result = target_lap_time(_routed(1), _inputs((player, rival), records))
+
+    assert result.quality is Quality.OK
+    assert result.notes == ("pilot.target.already_ahead",)
+    assert not _has_fact(result, "target.lap_time_s")
+
+
+def test_degradation_assumption_only_appears_in_race() -> None:
+    race = target_lap_time(_routed(1), _race_inputs())
+    player = _car(0, "Adrian Vance", position=2, current_lap=3)
+    rival = _car(1, "Leo Marchetti", position=1, current_lap=3)
+    records = {
+        0: (_lap(0, 1, 88.4),),
+        1: (_lap(1, 1, 88.0),),
+    }
+    qualifying = target_lap_time(
+        _routed(1), _inputs((player, rival), records, session_type="qualifying_1")
+    )
+
+    race_text = compose_answer(_routed(1), race, language="es", cfg=PilotConfig()).text
+    qualifying_text = compose_answer(_routed(1), qualifying, language="es", cfg=PilotConfig()).text
+
+    assert "degradación" in race_text.lower()
+    assert "degradación" not in qualifying_text.lower()
+
+
+def test_catch_horizon_laps_is_configurable() -> None:
+    inputs = replace(_race_inputs(), config=PilotConfig(catch_horizon_laps=3))
+    routed = _routed(1, normalized="que crono necesito para alcanzar a rival")
+
+    result = target_lap_time(routed, inputs)
+
+    assert _fact(result, "target.horizon_laps") == 3
+
+
+def test_unknown_session_type_is_insufficient() -> None:
+    inputs = _race_inputs()
+    inputs = replace(
+        inputs,
+        state=replace(inputs.state, session=replace(inputs.state.session, session_type=None)),
+    )
+
+    result = target_lap_time(_routed(1), inputs)
+
+    assert result.quality is Quality.INSUFFICIENT
+    assert result.missing == ("target.session_type",)

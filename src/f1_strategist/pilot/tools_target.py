@@ -45,6 +45,10 @@ _MISSING_PLAYER_BEST = "target.player.best_lap_s"
 
 _NOTE_DRIVER_UNKNOWN = "pilot.driver_unknown"
 _NOTE_DRIVER_RETIRED = "pilot.driver_retired"
+_NOTE_ALREADY_AHEAD = "pilot.target.already_ahead"
+_NOTE_OUT_OF_RANGE = "pilot.target.out_of_range"
+# Marca para que el compositor añada el supuesto solo en carrera (V21).
+ASSUMPTION_CONSTANT_DEGRADATION = "assumption.constant_degradation"
 
 
 def _fact(
@@ -90,10 +94,21 @@ def _best_lap(records: tuple[LapRecord, ...], car: CarSnapshot) -> LapRecord | N
     return min(candidates, key=lambda record: record.lap_time_s or 0.0, default=None)
 
 
-def _interval_s(player: CarSnapshot, rival: CarSnapshot) -> float | None:
-    if player.delta_to_leader_ms is None or rival.delta_to_leader_ms is None:
+def _leader_offset_ms(car: CarSnapshot) -> float | None:
+    """Tiempo con el líder; el primero siempre está a cero (su delta llega como None)."""
+    if car.position == 1:
+        return 0.0
+    if car.delta_to_leader_ms is None:
         return None
-    return abs(rival.delta_to_leader_ms - player.delta_to_leader_ms) / 1000.0
+    return float(car.delta_to_leader_ms)
+
+
+def _interval_s(player: CarSnapshot, rival: CarSnapshot) -> float | None:
+    player_ms = _leader_offset_ms(player)
+    rival_ms = _leader_offset_ms(rival)
+    if player_ms is None or rival_ms is None:
+        return None
+    return (player_ms - rival_ms) / 1000.0
 
 
 def _laps_remaining(state: RaceStateSnapshot) -> int | None:
@@ -129,6 +144,12 @@ def _race_result(routed: RoutedQuery, inputs: ToolInputs, rival: CarSnapshot) ->
     if len(rival_clean) < _MIN_CLEAN_LAPS:
         missing.append(_MISSING_RIVAL_PACE)
     interval = _interval_s(player, rival)
+    if interval is not None and interval <= 0:
+        facts = [
+            *_car_name(rival),
+            _fact(_MISSING_INTERVAL, interval, "s", FactKind.MEASURED),
+        ]
+        return _result(Quality.OK, tuple(facts), (), inputs, notes=(_NOTE_ALREADY_AHEAD,))
     if interval is None:
         missing.append(_MISSING_INTERVAL)
     horizon = _horizon(
@@ -144,6 +165,20 @@ def _race_result(routed: RoutedQuery, inputs: ToolInputs, rival: CarSnapshot) ->
     assert interval is not None and horizon is not None
     rival_pace = fmean(rival_clean)
     target = rival_pace - interval / horizon
+    if target <= 0:
+        return _result(
+            Quality.LOW,
+            (
+                *_car_name(rival),
+                _fact("target.rival.pace_s", rival_pace, "s/lap", FactKind.ESTIMATED),
+                _fact(_MISSING_INTERVAL, interval, "s", FactKind.MEASURED),
+                _fact(_MISSING_HORIZON, horizon, "laps", FactKind.ESTIMATED),
+                _fact("target.viable", False, None, FactKind.ESTIMATED),
+            ),
+            (),
+            inputs,
+            notes=(_NOTE_OUT_OF_RANGE,),
+        )
     facts = [
         *_car_name(rival),
         _fact("target.rival.pace_s", rival_pace, "s/lap", FactKind.ESTIMATED),
@@ -168,7 +203,13 @@ def _race_result(routed: RoutedQuery, inputs: ToolInputs, rival: CarSnapshot) ->
         missing.append(_MISSING_PLAYER_BEST)
 
     quality = Quality.LOW if missing else Quality.OK
-    return _result(quality, tuple(facts), tuple(missing), inputs)
+    return _result(
+        quality,
+        tuple(facts),
+        tuple(missing),
+        inputs,
+        notes=(ASSUMPTION_CONSTANT_DEGRADATION,),
+    )
 
 
 def _qualifying_result(inputs: ToolInputs, rival: CarSnapshot) -> ToolResult:
@@ -193,7 +234,7 @@ def _qualifying_result(inputs: ToolInputs, rival: CarSnapshot) -> ToolResult:
                 "target.qualifying.delta_s",
                 own_best.lap_time_s - rival_best.lap_time_s,
                 "s",
-                FactKind.ESTIMATED,
+                FactKind.MEASURED,
             )
         )
         for index, field in enumerate(_SECTOR_FIELDS, start=1):
@@ -205,7 +246,7 @@ def _qualifying_result(inputs: ToolInputs, rival: CarSnapshot) -> ToolResult:
                         f"target.sector{index}_delta_s",
                         own_sector - rival_sector,
                         "s",
-                        FactKind.ESTIMATED,
+                        FactKind.MEASURED,
                     )
                 )
     else:
@@ -249,7 +290,10 @@ def target_lap_time(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
             notes=(_NOTE_DRIVER_RETIRED,),
         )
 
-    session_type = inputs.state.session.session_type
+    raw_session_type = inputs.state.session.session_type
+    if raw_session_type is None:
+        return _result(Quality.INSUFFICIENT, (), ("target.session_type",), inputs)
+    session_type = raw_session_type.strip().lower()
     if session_type in _RACE_SESSION_TYPES:
         return _race_result(routed, inputs, rival)
     return _qualifying_result(inputs, rival)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import cast
 
 from f1_strategist.config import PilotConfig, StrategyConfig
 from f1_strategist.metrics.engine import MetricsSnapshot
@@ -79,7 +80,7 @@ def _inputs(
     player_index: int = 0,
     current_lap: int = 10,
     session_type: str = "race",
-    total_laps: int = 20,
+    total_laps: int | None = 20,
     weather: str = "dry",
     weekend_structure: tuple[str, ...] = (),
     safety_car_status: str | None = None,
@@ -324,3 +325,55 @@ def test_sample_eleven_routes_to_projection_and_sample_twenty_three_does_not() -
 
     assert routed.intent is Intent.PROJECTED_POSITION
     assert estimated.intent is Intent.GENERAL_RACE_STATE
+
+
+def test_total_laps_unknown_is_insufficient_not_short_race() -> None:
+    cars = (_car(0, "Player", position=2, compound="soft", delta_to_leader_s=5.0),)
+
+    result = projected_position(
+        _routed(),
+        _inputs(cars, total_laps=None, strategy_config=_loss_config()),
+    )
+
+    assert result.quality is Quality.INSUFFICIENT
+    assert result.missing == ("total_laps",)
+    assert NOTE_SHORT_RACE not in result.notes
+
+
+def test_mandatory_rule_min_laps_is_configurable() -> None:
+    cars = (_car(0, "Player", position=2, compound="soft", delta_to_leader_s=5.0),)
+    inputs = replace(
+        _inputs(cars, total_laps=8, strategy_config=_loss_config()),
+        config=PilotConfig(mandatory_rule_min_laps=10),
+    )
+
+    short = projected_position(_routed(), inputs)
+    long_enough = projected_position(
+        _routed(),
+        replace(
+            inputs,
+            state=replace(
+                inputs.state,
+                session=replace(inputs.state.session, total_laps=12),
+            ),
+        ),
+    )
+
+    assert short.notes == (NOTE_SHORT_RACE,)
+    assert NOTE_SHORT_RACE not in long_enough.notes
+
+
+def test_projected_range_never_inverts_with_pending_leader() -> None:
+    cars = (
+        _car(0, "Player", position=2, compound="medium", delta_to_leader_s=5.0),
+        _car(1, "Leader", position=1, compound="soft"),
+        _car(2, "Rival", position=3, compound="hard", delta_to_leader_s=10.0),
+    )
+    strategy = StrategyConfig(pit_loss_override_s=5.0, pit_loss_band_s=2.0)
+
+    result = projected_position(_routed(), _inputs(cars, strategy_config=strategy))
+
+    low = cast(int, _fact(result, "projected_position_low"))
+    projected = cast(int, _fact(result, "projected_position"))
+    high = cast(int, _fact(result, "projected_position_high"))
+    assert low <= projected <= high

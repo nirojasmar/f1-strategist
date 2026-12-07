@@ -144,15 +144,21 @@ class EventEngine:
         self._seen_state_events: set[RaceEvent] = set()
         self._pilot_lock = threading.Lock()
         self._pending_pilot_interaction: tuple[float, int | None] | None = None
+        self._pending_muted: bool | None = None
 
     @property
     def config(self) -> EventsConfig:
         return self._config
 
     def set_muted(self, muted: bool) -> None:
-        """Silencia avisos espontáneos sin detener la captura ni las preguntas."""
-        self._gate.set_muted(muted)
-        self._snapshot = replace(self._snapshot, muted=muted)
+        """Silencia avisos espontáneos sin detener la captura ni las preguntas.
+
+        La compuerta sigue teniendo un único escritor: el cambio se guarda aquí y
+        ``apply`` lo aplica en el bucle de captura.
+        """
+        with self._pilot_lock:
+            self._pending_muted = bool(muted)
+            self._snapshot = replace(self._snapshot, muted=bool(muted))
 
     def note_pilot_interaction(self, now: float, *, session_uid: int | None = None) -> None:
         """Registra una interacción sin tocar la compuerta desde otro hilo.
@@ -192,8 +198,12 @@ class EventEngine:
             if reset:
                 self._reset(state, uid, state.current_lap, observed_at)
             with self._pilot_lock:
+                pending_muted = self._pending_muted
+                self._pending_muted = None
                 pending_interaction = self._pending_pilot_interaction
                 self._pending_pilot_interaction = None
+            if pending_muted is not None:
+                self._gate.set_muted(pending_muted)
             if pending_interaction is not None:
                 interaction_at, interaction_uid = pending_interaction
                 # Un aviso de otra sesión no debe silenciar la sesión actual.

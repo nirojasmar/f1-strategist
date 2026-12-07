@@ -66,12 +66,13 @@ def track_drying(
     query: RoutedQuery,
     inputs: ToolInputs,
     *,
-    rain_exit_pct: float = DEFAULT_RAIN_EXIT_PCT,
+    rain_exit_pct: float | None = None,
 ) -> ToolResult:
     """Cuándo escampa según la previsión; el secado físico no se modela."""
     session = inputs.state.session
     stale = _stale(inputs)
     quality = Quality.STALE if stale else Quality.OK
+    threshold = inputs.rain_exit_pct if rain_exit_pct is None else rain_exit_pct
 
     if session.weather is None or (
         session.weather not in _DRY_WEATHER and session.weather not in _RAIN_WEATHER
@@ -97,7 +98,10 @@ def track_drying(
             notes=("pilot.track_drying.no_forecast",),
         )
 
-    point = first_drying_point(session.forecast, rain_exit_pct=rain_exit_pct)
+    point = first_drying_point(
+        (item for item in session.forecast if item.session_type in (None, session.session_type)),
+        rain_exit_pct=threshold,
+    )
     if point is None:
         return _result(
             inputs,

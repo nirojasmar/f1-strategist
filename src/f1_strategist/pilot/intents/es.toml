@@ -93,6 +93,21 @@ negative = [
     "neumaticos",
     "combustible",
     "gasolina",
+    "hace cuanto paro",
+    "hace cuanto salio de boxes",
+    "cuando fue la ultima parada",
+    "cuando fue su ultima parada",
+    "ultima parada",
+    "desde su ultima parada",
+    "desde la ultima parada",
+    "cuantas paradas ha hecho",
+    "cuantas paradas hizo",
+    "ha parado",
+    "ha hecho su parada",
+    "esta en boxes",
+    "sigue en boxes",
+    "posicion real",
+    "posicion tras las paradas",
 ]
 
 [intents.ask_strategy.phrases]
@@ -494,6 +509,11 @@ negative = [
 "paraguas" = 0.6
 
 [intents.agent_control]
+negative = [
+    "de que habla",
+    "de que hablan",
+    "sobre que habla",
+]
 
 [intents.agent_control.phrases]
 "dejame manejar" = 1.0

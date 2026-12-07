@@ -384,6 +384,7 @@ class ToolInputs:
     profile: WeekendProfile | None = None
     metrics_config: MetricsConfig | None = None
     strategy_config: StrategyConfig | None = None
+    rain_exit_pct: float = 30.0
 
     def __post_init__(self) -> None:
         _check_finite("now", self.now)

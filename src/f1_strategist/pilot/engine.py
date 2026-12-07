@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
-from ..config import MetricsConfig, PilotConfig, StrategyConfig
+from ..config import AppConfig, MetricsConfig, PilotConfig, StrategyConfig
 from ..console_messages import (
     PILOT_AGENT_REPEAT_EMPTY_TEXT,
     PILOT_REPEAT_REQUEST_TEXT,
@@ -30,6 +30,7 @@ from ..weekend_profile import WeekendProfile
 from . import TOOLS
 from .noise import looks_like_noise
 from .tools_control import ControlAction, ControlPort
+from .tools_drying import DEFAULT_RAIN_EXIT_PCT
 from .types import (
     AnswerKind,
     Clarification,
@@ -99,7 +100,7 @@ class PilotEngine:
 
     def __init__(
         self,
-        config: PilotConfig | None = None,
+        config: PilotConfig | AppConfig | None = None,
         *,
         snapshots: Callable[[], PilotInputs],
         route: RouteFn | None = None,
@@ -115,7 +116,12 @@ class PilotEngine:
         metrics_config: MetricsConfig | None = None,
         strategy_config: StrategyConfig | None = None,
     ) -> None:
-        self._config = config or PilotConfig()
+        self._config = config.pilot if isinstance(config, AppConfig) else config or PilotConfig()
+        self._rain_exit_pct = (
+            config.events.weather.rain_exit_pct
+            if isinstance(config, AppConfig)
+            else DEFAULT_RAIN_EXIT_PCT
+        )
         self._snapshots = snapshots
         self._route = cast(RouteFn | None, route or _lazy("router", "route"))
         self._directory = directory
@@ -300,12 +306,17 @@ class PilotEngine:
                     profile=inputs.profile,
                     metrics_config=inputs.metrics_config or self._metrics_config,
                     strategy_config=inputs.strategy_config or self._strategy_config,
+                    rain_exit_pct=self._rain_exit_pct,
                 ),
             )
         except Exception:
             _LOGGER.exception("pilot_tool_failed intent=%s", routed.intent.value)
             return self._unavailable(routed)
-        if freshness is not None and freshness.is_stale(now):
+        if (
+            routed.intent is not Intent.AGENT_CONTROL
+            and freshness is not None
+            and freshness.is_stale(now)
+        ):
             quality = (
                 Quality.STALE if result.quality in (Quality.OK, Quality.LOW) else result.quality
             )
