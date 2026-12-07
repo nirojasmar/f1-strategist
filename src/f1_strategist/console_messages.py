@@ -217,11 +217,16 @@ def _build_pilot_templates() -> dict[str, str]:
     templates[f"{projected}.partial"] = (
         "Posición proyectada: {facts}. No tengo {missing}." + PILOT_PROJECTION_DISCLAIMER_TEXT
     )
-    # El crono objetivo siempre explica el supuesto del cálculo (V21).
+    # El crono objetivo solo asume degradación constante en carrera (V21).
     target_prefix = f"pilot.answer.{Intent.TARGET_LAP_TIME.value}"
-    templates[target_prefix] = "Crono objetivo: {facts}. Supongo que la degradación no cambia."
-    templates[f"{target_prefix}.partial"] = (
-        "Crono objetivo: {facts}. No tengo {missing}. Supongo que la degradación no cambia."
+    templates[target_prefix] = "Crono objetivo: {facts}."
+    templates[f"{target_prefix}.partial"] = "Crono objetivo: {facts}. No tengo {missing}."
+    templates["pilot.target.degradation"] = " Supongo que la degradación no cambia."
+    templates["pilot.target.already_ahead"] = (
+        "Ya vas por delante de ese rival; no hay intervalo que cerrar."
+    )
+    templates["pilot.target.out_of_range"] = (
+        "El crono necesario queda fuera de rango: no es viable con esos datos."
     )
     return templates
 
@@ -352,6 +357,7 @@ PILOT_FACT_LABELS = MappingProxyType(
         "target.rival.best_lap_s": "mejor vuelta del rival",
         "target.rival.name": "rival",
         "target.rival.pace_s": "ritmo limpio del rival",
+        "target.session_type": "tipo de sesión",
         "target.sector1_delta_s": "diferencia en el sector 1",
         "target.sector2_delta_s": "diferencia en el sector 2",
         "target.sector3_delta_s": "diferencia en el sector 3",

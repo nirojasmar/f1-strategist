@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from f1_strategist.config import PilotConfig
+from f1_strategist.config import (
+    AppConfig,
+    EventsConfig,
+    PilotConfig,
+    WeatherEventsConfig,
+)
+from f1_strategist.events.types import EventsSnapshot
 from f1_strategist.metrics.engine import MetricsSnapshot
 from f1_strategist.metrics.history import LapHistorySnapshot
 from f1_strategist.metrics.types import Quality
 from f1_strategist.pilot.answers import compose_answer
+from f1_strategist.pilot.engine import PilotEngine, PilotInputs
 from f1_strategist.pilot.entities import DriverDirectory
 from f1_strategist.pilot.router import route
 from f1_strategist.pilot.tools_drying import (
@@ -18,6 +27,7 @@ from f1_strategist.pilot.tools_drying import (
 )
 from f1_strategist.pilot.types import Intent, PilotQuery, RoutedQuery, ToolInputs
 from f1_strategist.race_state import (
+    PacketFreshness,
     RaceSessionSnapshot,
     RaceStateSnapshot,
     WeatherForecastSnapshot,
@@ -31,6 +41,7 @@ def _point(
     offset: int,
     weather: str | None,
     rain: int,
+    session_type: str | None = None,
 ) -> WeatherForecastSnapshot:
     return WeatherForecastSnapshot(
         offset_minutes=offset,
@@ -38,6 +49,7 @@ def _point(
         track_temperature_c=28.0,
         air_temperature_c=20.0,
         rain_percentage=rain,
+        session_type=session_type,
     )
 
 
@@ -275,3 +287,60 @@ def test_track_drying_routing_covers_sample_22_variants(text: str) -> None:
     )
 
     assert routed.intent is Intent.TRACK_DRYING
+
+
+def test_forecast_is_filtered_by_session_type() -> None:
+    state = _state(
+        forecast=(
+            _point(10, "clear", 5, session_type="qualifying"),
+            _point(25, "overcast", 20, session_type="race"),
+        )
+    )
+
+    result = track_drying(_query(), _inputs(state))
+
+    assert result.quality is Quality.OK
+    assert _facts(result)["drying_offset_min"] == 25
+
+
+def test_rain_exit_pct_comes_from_tool_inputs() -> None:
+    state = _state(forecast=(_point(20, "overcast", 20),))
+    inputs = _inputs(state)
+
+    strict = track_drying(_query(), replace(inputs, rain_exit_pct=10.0))
+    relaxed = track_drying(_query(), replace(inputs, rain_exit_pct=30.0))
+
+    assert strict.notes == ("pilot.track_drying.no_clearing",)
+    assert relaxed.quality is Quality.OK
+
+
+def test_engine_reads_rain_exit_pct_from_app_config() -> None:
+    state = replace(
+        _state(forecast=(_point(20, "overcast", 20),)),
+        freshness=(PacketFreshness("lap_data", 5.0, 10.0),),
+    )
+    snapshots = PilotInputs(
+        state=state,
+        metrics=MetricsSnapshot(),
+        strategy=StrategySnapshot(),
+        history=LapHistorySnapshot(),
+        events=EventsSnapshot(),
+    )
+    strict = PilotEngine(
+        AppConfig(events=EventsConfig(weather=WeatherEventsConfig(rain_exit_pct=10.0))),
+        snapshots=lambda: snapshots,
+    )
+    relaxed = PilotEngine(
+        AppConfig(events=EventsConfig(weather=WeatherEventsConfig(rain_exit_pct=30.0))),
+        snapshots=lambda: snapshots,
+    )
+
+    strict_answer = strict.ask("¿En cuánto escampa?", now=NOW)
+    relaxed_answer = relaxed.ask("¿En cuánto escampa?", now=NOW)
+
+    assert strict_answer.intent is Intent.TRACK_DRYING
+    assert strict_answer.tool_result is not None
+    assert strict_answer.tool_result.quality is Quality.INSUFFICIENT
+    assert relaxed_answer.intent is Intent.TRACK_DRYING
+    assert relaxed_answer.tool_result is not None
+    assert relaxed_answer.tool_result.quality is Quality.OK

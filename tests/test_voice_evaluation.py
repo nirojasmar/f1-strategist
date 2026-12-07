@@ -47,7 +47,7 @@ def _write_manifest(directory: Path, cases: list[dict[str, object]]) -> Path:
 def test_up1_cases_come_from_pilot_dataset() -> None:
     cases = voice_cases(_DATASET)
     ids = [case.case_id for case in cases]
-    assert len(cases) == 28
+    assert len(cases) == 30
     assert ids == sorted(ids)
     assert "up1-29" in ids and "oos-35" in ids
     for case in cases:
@@ -64,7 +64,7 @@ def test_word_error_rate_is_deterministic() -> None:
 def test_synthetic_mode_reproduces_up1_without_failures() -> None:
     report = _report()
     assert report["mode"] == "synthetic"
-    assert report["counts"]["cases"] == 28  # type: ignore[index]
+    assert report["counts"]["cases"] == 30  # type: ignore[index]
     assert report["metrics"]["word_error_rate"] == 0.0  # type: ignore[index]
     assert report["metrics"]["intent_accuracy"] == 1.0  # type: ignore[index]
     assert report["metrics"]["entity_accuracy"] == 1.0  # type: ignore[index]
@@ -179,7 +179,7 @@ def test_cli_writes_json_report(tmp_path: Path) -> None:
     assert main(["voice", "eval", "--json", str(out_path)]) == 0
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     assert payload["mode"] == "synthetic"
-    assert payload["counts"]["cases"] == 28
+    assert payload["counts"]["cases"] == 30
 
 
 def test_cli_rejects_report_inside_dataset(tmp_path: Path) -> None:

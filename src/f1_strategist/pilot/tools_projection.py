@@ -23,6 +23,8 @@ from .types import FactKind, Intent, RoutedQuery, ToolFact, ToolInputs, ToolResu
 _RACE_SESSION_TYPES = frozenset({"race", "race_2", "race_3"})
 _RETIRED_STATUS = frozenset({"retired", "inactive", "invalid"})
 _NO_SAFETY_CAR = "no_safety_car"
+# Compuestos con código real (C1..C5) cuyo nombre visual no llegó: no se pueden verificar.
+_CODED_COMPOUNDS = frozenset({"c1", "c2", "c3", "c4", "c5"})
 
 NOTE_NOT_A_RACE = "pilot.projection.not_a_race"
 NOTE_SPRINT = "pilot.projection.sprint"
@@ -112,9 +114,10 @@ def _known_compounds(inputs: ToolInputs, car: CarSnapshot) -> frozenset[str]:
         if compound is not None:
             values.add(compound)
     if car.fitted_tyre is not None:
-        compound = canonical_compound(car.fitted_tyre.actual_tyre_compound)
-        if compound is not None:
-            values.add(compound)
+        for raw in (car.fitted_tyre.actual_tyre_compound, car.fitted_tyre.visual_tyre_compound):
+            compound = canonical_compound(raw)
+            if compound is not None:
+                values.add(compound)
     return frozenset(values)
 
 
@@ -195,7 +198,9 @@ def projected_position(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
         "sprint_shootout" in item for item in session.weekend_structure
     ):
         return _note(inputs, NOTE_SPRINT)
-    if session.total_laps is None or session.total_laps < inputs.config.mandatory_rule_min_laps:
+    if session.total_laps is None:
+        return _result(inputs, Quality.INSUFFICIENT, missing=("total_laps",))
+    if session.total_laps < inputs.config.mandatory_rule_min_laps:
         return _note(inputs, NOTE_SHORT_RACE)
 
     active = tuple(
@@ -225,7 +230,7 @@ def projected_position(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
                 missing.append(MISSING_RIVAL_GAPS)
             continue
         pending = _needs_stop(compounds[car.car_index])
-        if not compounds[car.car_index]:
+        if not compounds[car.car_index] or (compounds[car.car_index] <= _CODED_COMPOUNDS):
             unknown_rivals = True
             if MISSING_RIVAL_COMPOUNDS not in missing:
                 missing.append(MISSING_RIVAL_COMPOUNDS)
@@ -244,12 +249,14 @@ def projected_position(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
         projected = player.position
         facts = (
             _fact("position", projected, None, FactKind.MEASURED, Quality.OK),
-            _fact("projected_position", projected, "position", FactKind.ESTIMATED, quality),
-            _fact("projected_position_low", projected, "position", FactKind.ESTIMATED, quality),
-            _fact("projected_position_high", projected, "position", FactKind.ESTIMATED, quality),
+            _fact("projected_position", projected, None, FactKind.ESTIMATED, quality),
+            _fact("projected_position_low", projected, None, FactKind.ESTIMATED, quality),
+            _fact("projected_position_high", projected, None, FactKind.ESTIMATED, quality),
             _fact("projection.pending_rivals", 0, None, FactKind.ESTIMATED, quality),
         )
         notes = (NOTE_NONE_PENDING,) if not missing else ()
+        if unknown_rivals:
+            notes += (ASSUMPTION_UNKNOWN_RIVALS_DO_NOT_STOP,)
         return _result(inputs, quality, facts=facts, missing=tuple(missing), notes=notes)
 
     pit_loss_s, band_s, pit_quality = _pit_loss(inputs)
@@ -261,14 +268,15 @@ def projected_position(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
     projected = _projected(entry_tuple, player_index, pit_loss_s)
     low = _projected(entry_tuple, player_index, max(0.0, pit_loss_s - band))
     high = _projected(entry_tuple, player_index, pit_loss_s + band)
+    low, high = min(low, high), max(low, high)
     pending_rivals = sum(1 for car in cars if car.car_index != player_index and car.pending_stop)
     quality = _worst_quality(pit_quality, Quality.LOW if missing else Quality.OK)
 
     facts = (
         _fact("position", player.position, None, FactKind.MEASURED, Quality.OK),
-        _fact("projected_position", projected, "position", FactKind.ESTIMATED, quality),
-        _fact("projected_position_low", low, "position", FactKind.ESTIMATED, quality),
-        _fact("projected_position_high", high, "position", FactKind.ESTIMATED, quality),
+        _fact("projected_position", projected, None, FactKind.ESTIMATED, quality),
+        _fact("projected_position_low", low, None, FactKind.ESTIMATED, quality),
+        _fact("projected_position_high", high, None, FactKind.ESTIMATED, quality),
         _fact("pit_loss_s", pit_loss_s, "s", FactKind.ESTIMATED, pit_quality),
         _fact(
             "projection.pending_rivals",

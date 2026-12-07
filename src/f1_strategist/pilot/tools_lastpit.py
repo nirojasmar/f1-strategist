@@ -27,8 +27,13 @@ def _closed_records(inputs: ToolInputs, car_index: int) -> tuple[LapRecord, ...]
     )
 
 
-def _fact(name: str, value: float | int | str | bool | None, kind: FactKind) -> ToolFact:
-    return ToolFact(name, value, None, kind, Quality.OK)
+def _fact(
+    name: str,
+    value: float | int | str | bool | None,
+    kind: FactKind,
+    unit: str | None = None,
+) -> ToolFact:
+    return ToolFact(name, value, unit, kind, Quality.OK)
 
 
 def _result(
@@ -96,7 +101,7 @@ def last_pit_status(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
     if age is None:
         missing.append("last_pit.tyre_age_laps")
     else:
-        facts.append(_fact("last_pit.tyre_age_laps", age, FactKind.MEASURED))
+        facts.append(_fact("last_pit.tyre_age_laps", age, FactKind.MEASURED, "vueltas"))
 
     if last_exit is None:
         if stops == 0 and not in_pit:
@@ -111,22 +116,33 @@ def last_pit_status(routed: RoutedQuery, inputs: ToolInputs) -> ToolResult:
         current_lap = latest.lap_number
     if current_lap is None or current_lap < last_exit.lap_number:
         missing.append("last_pit.laps_since_exit")
+        laps_since_exit: int | None = None
     else:
+        laps_since_exit = current_lap - last_exit.lap_number
         facts.append(
             _fact(
                 "last_pit.laps_since_exit",
-                current_lap - last_exit.lap_number,
+                laps_since_exit,
                 FactKind.MEASURED,
+                "vueltas",
             )
         )
 
     after = [record for record in records if record.lap_number > last_exit.lap_number]
     times = [record.lap_time_s for record in after if record.lap_time_s is not None]
-    if after and not times:
-        missing.append("last_pit.elapsed_min")
+    if laps_since_exit is not None and laps_since_exit > 0:
+        if after and len(times) == len(after):
+            elapsed_s = sum(times)
+            facts.append(
+                _fact("last_pit.elapsed_min", round(elapsed_s / 60.0, 1), FactKind.ESTIMATED, "min")
+            )
+        else:
+            # Faltan vueltas cerradas del tramo: mejor desconocido que un cero falso.
+            missing.append("last_pit.elapsed_min")
+    elif laps_since_exit == 0:
+        facts.append(_fact("last_pit.elapsed_min", 0.0, FactKind.ESTIMATED, "min"))
     else:
-        elapsed_s = sum(times) if times else 0.0
-        facts.append(_fact("last_pit.elapsed_min", round(elapsed_s / 60.0, 1), FactKind.ESTIMATED))
+        missing.append("last_pit.elapsed_min")
 
     quality = Quality.LOW if missing else Quality.OK
     return _result(quality, facts, missing, inputs)

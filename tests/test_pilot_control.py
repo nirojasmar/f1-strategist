@@ -23,7 +23,11 @@ from f1_strategist.pilot.entities import DriverDirectory
 from f1_strategist.pilot.noise import looks_like_noise
 from f1_strategist.pilot.router import route
 from f1_strategist.pilot.types import AnswerKind, Intent
-from f1_strategist.race_state import RaceSessionSnapshot, RaceStateSnapshot
+from f1_strategist.race_state import (
+    PacketFreshness,
+    RaceSessionSnapshot,
+    RaceStateSnapshot,
+)
 from f1_strategist.strategy.types import StrategySnapshot
 
 
@@ -47,7 +51,9 @@ class _Control:
         return self.last
 
 
-def _inputs() -> PilotInputs:
+def _inputs(
+    freshness: tuple[PacketFreshness, ...] = (),
+) -> PilotInputs:
     state = RaceStateSnapshot(
         session=RaceSessionSnapshot(
             uid=1,
@@ -60,7 +66,7 @@ def _inputs() -> PilotInputs:
         current_lap=5,
         player_car_index=0,
         cars=(),
-        freshness=(),
+        freshness=freshness,
         events=(),
     )
     return PilotInputs(
@@ -213,3 +219,44 @@ def test_mute_does_not_block_answers() -> None:
     _answer(engine, "silencio")
     assert control.muted == [True]
     assert _answer(engine, "¿Cuánto combustible queda?").kind is not AnswerKind.ACK
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "¿Tenemos alguna avería o fallo de DRS?",
+        "¿Hay VSC?",
+        "f1 25",
+    ],
+)
+def test_f1_acronyms_are_not_noise(text: str) -> None:
+    assert looks_like_noise(text) is False
+
+
+@pytest.mark.parametrize("text", ["?????", "!!!...###", "123456"])
+def test_symbol_or_digit_only_input_is_noise(text: str) -> None:
+    assert looks_like_noise(text) is True
+
+
+def test_real_up1_sample_26_is_unknown_and_executes_nothing() -> None:
+    control = _Control()
+    answer = _answer(_engine(control), "Quien es el presidente de Francia?")
+
+    assert answer.kind is AnswerKind.UNKNOWN
+    assert answer.intent is Intent.UNKNOWN
+    assert control.muted == []
+    assert control.repeats == 0
+
+
+def test_de_que_habla_is_not_agent_control() -> None:
+    assert _route("¿De qué habla?").intent is not Intent.AGENT_CONTROL
+
+
+def test_agent_control_answer_is_not_marked_stale() -> None:
+    stale = _inputs(freshness=(PacketFreshness("lap_data", 0.0, 0.0),))
+    engine = PilotEngine(PilotConfig(), snapshots=lambda: stale, control=_Control())
+
+    answer = engine.ask("silencio", now=10.0)
+
+    assert answer.text == PILOT_AGENT_MUTED_TEXT
+    assert "desactualizados" not in answer.text

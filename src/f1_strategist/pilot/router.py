@@ -80,7 +80,8 @@ _NUMBER_REFERENCE = re.compile(r"\b(?:el|al|del|numero|num)\s+(\d{1,2})\b")
 _POSITION_REFERENCE = re.compile(r"\b(?:el|al|del)\s+(p\d{1,2})\b")
 _UNKNOWN_REFERENCE = re.compile(
     r"(?<![a-z0-9])(?:respecto a|frente a|contra|comparado con|comparame con|comparativa con|"
-    r"a cuanto esta|a cuantos segundos esta|undercut a|undercut al|undercut contra|con)"
+    r"a cuanto esta|a cuantos segundos esta|undercut a|undercut al|undercut contra|con|"
+    r"ha parado|ha hecho su parada|alcanzar a|alcanzar al|coger a|coger al|pillar a|pillar al)"
     r"\s+([a-z][a-z0-9]{2,})(?![a-z0-9])"
 )
 _UNKNOWN_REFERENCE_STOPWORDS = frozenset(
@@ -103,7 +104,15 @@ _UNKNOWN_REFERENCE_STOPWORDS = frozenset(
         "gap",
     }
 )
-_DRIVER_INTENTS = frozenset({Intent.COMPARE_DRIVER, Intent.GAP_STATUS, Intent.PIT_UNDERCUT})
+_DRIVER_INTENTS = frozenset(
+    {
+        Intent.COMPARE_DRIVER,
+        Intent.GAP_STATUS,
+        Intent.PIT_UNDERCUT,
+        Intent.LAST_PIT_STATUS,
+        Intent.TARGET_LAP_TIME,
+    }
+)
 _ORDINAL_REFERENCE = re.compile(r"\b(?:el|al|del)\s+([a-z]+)\b")
 
 
