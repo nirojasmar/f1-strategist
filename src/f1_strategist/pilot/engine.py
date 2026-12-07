@@ -333,18 +333,24 @@ class PilotEngine:
         action = ControlAction(value)
         if action is ControlAction.REPEAT:
             last: str | None = None
+            repeated = False
             if self._control is not None:
                 try:
-                    self._control.repeat_last()
+                    repeated = bool(self._control.repeat_last())
                     last = self._control.last_message()
                 except Exception:
                     _LOGGER.exception("pilot_control_failed action=repeat")
             if last:
+                # La voz ya encoló la repetición; el texto solo la muestra (V8).
                 return replace(
                     answer,
                     kind=AnswerKind.ANSWER,
                     text=last,
-                    message_key="pilot.answer.agent_control.repeat",
+                    message_key=(
+                        "pilot.answer.agent_control.repeat"
+                        if repeated
+                        else "pilot.answer.agent_control.repeat_unspoken"
+                    ),
                 )
             return replace(
                 answer,

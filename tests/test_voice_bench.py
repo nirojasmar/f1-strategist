@@ -9,6 +9,7 @@ from f1_strategist.agent.bench import report_json
 from f1_strategist.cli import main
 from f1_strategist.config import VoiceConfig
 from f1_strategist.voice import bench
+from f1_strategist.voice.audio_out import PlayResult
 from f1_strategist.voice.types import VoiceError
 
 
@@ -151,3 +152,69 @@ def test_cli_voice_bench_writes_only_requested_file(
     assert report["fake"] is True
     assert list(tmp_path.iterdir()) == [target]
     assert json.loads(capsys.readouterr().out) == report
+
+
+class _BrokenOutput:
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        pass
+
+    def play(
+        self,
+        clip: object,
+        *,
+        volume: float = 1.0,
+        cancel: object = None,
+    ) -> PlayResult:
+        return PlayResult(played_s=0.0, interrupted=False, error="sin altavoz")
+
+    def list_output_devices(self) -> tuple[object, ...]:
+        return ()
+
+    def stop(self) -> None:
+        pass
+
+
+def test_check_reports_playback_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "NullOutput", _BrokenOutput)
+
+    report = bench.run_check(VoiceConfig(), fake=True)
+
+    assert report["ok"] is False
+    phrase = report["phrase"]
+    assert isinstance(phrase, dict)
+    assert phrase["error"] == "sin altavoz"
+
+
+def test_benchmark_honours_fake_stt_from_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        bench, "create_synthesizer", lambda *args, **kwargs: bench.FakeSynthesizer()
+    )
+
+    report = bench.run_benchmark(VoiceConfig(stt_engine="fake"), runs=1, clock=_StepClock())
+
+    engines = report["engines"]
+    assert isinstance(engines, dict)
+    assert engines["stt"]["engine"] == "fake"
+
+
+def test_cli_voice_creates_parent_directory_for_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "reports" / "bench.json"
+
+    assert main(["voice", "bench", "--fake", "--json", str(target)]) == 0
+
+    capsys.readouterr()
+    assert target.is_file()
+
+
+def test_cli_voice_reports_voice_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise VoiceError("sin motores")
+
+    monkeypatch.setattr("f1_strategist.cli.run_voice_check", unavailable)
+
+    assert main(["voice", "check", "--fake"]) == 2
+    assert "sin motores" in capsys.readouterr().err

@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from f1_strategist.config import RecordingConfig
 from f1_strategist.fingerprint import compute_voice_fingerprint
 from f1_strategist.recorder import SessionRecorder
@@ -271,3 +273,45 @@ def test_record_voice_drops_without_advancing_sequences_when_queue_is_full() -> 
 
     assert [row.utterance_id for _, row in store.voice_utterances] == ["u-1", "u-3"]
     assert [row.seq for _, row in store.voice_utterances] == [1, 2]
+
+
+def test_ingest_capture_records_voice_and_reingest_is_idempotent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from f1_strategist.config import AppConfig
+    from f1_strategist.recorder import ingest_capture
+    from tests.test_recorder import _capture
+
+    path = _capture(tmp_path, monkeypatch)
+
+    with SessionStore.open(tmp_path / "sessions.db") as store:
+        first = ingest_capture(
+            path,
+            store,
+            AppConfig(),
+            voice_utterances=((12.5, _utterance()),),
+            speech_events=((12.5, _speech()),),
+            voice_deterministic=True,
+        )
+        session = store.get_session(first.session_id)
+        assert session is not None
+        assert session.voice_fingerprint is not None
+        assert len(session.voice_fingerprint) == 64
+        utterances = list(store.iter_voice_utterances(first.session_id))
+        events = list(store.iter_speech_events(first.session_id))
+        assert len(utterances) == 1
+        assert len(events) == 1
+
+        second = ingest_capture(
+            path,
+            store,
+            AppConfig(),
+            voice_utterances=((12.5, _utterance()),),
+            speech_events=((12.5, _speech()),),
+            voice_deterministic=True,
+        )
+
+        assert second.skipped
+        assert list(store.iter_voice_utterances(second.session_id)) == utterances
+        assert list(store.iter_speech_events(second.session_id)) == events

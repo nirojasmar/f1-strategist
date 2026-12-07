@@ -74,8 +74,9 @@ def run_check(config: VoiceConfig, *, fake: bool = False) -> dict[str, object]:
             output_error = str(exc)
             errors.append(output_error)
 
-    stt_available = fake or importlib.util.find_spec("faster_whisper") is not None
-    stt_name = "fake" if fake else (config.stt_engine or "whisper-cpu")
+    fake_stt = fake or config.stt_engine == "fake"
+    stt_available = fake_stt or importlib.util.find_spec("faster_whisper") is not None
+    stt_name = "fake" if fake_stt else (config.stt_engine or "whisper-cpu")
     if not stt_available:
         errors.append("STT no disponible: instala el extra de voz (faster-whisper)")
 
@@ -84,17 +85,25 @@ def run_check(config: VoiceConfig, *, fake: bool = False) -> dict[str, object]:
         "first_audio_s": None,
         "audio_duration_s": None,
         "played_s": None,
-        "error": None if synthesizer is not None else errors[0],
+        "error": None,
     }
-    if synthesizer is not None and output is not None:
+    if synthesizer is None:
+        phrase["error"] = errors[0] if errors else "TTS no disponible"
+    elif output is None:
+        phrase["error"] = output_error or "Salida de audio no disponible"
+    else:
         try:
             clip = synthesizer.synthesize(TEST_PHRASE, rate=config.rate)
             played = output.play(clip, volume=config.volume)
-            phrase.update(
-                first_audio_s=clip.first_audio_s,
-                audio_duration_s=round(clip.duration_s, 4),
-                played_s=round(played.played_s, 4),
-            )
+            if played.error is not None:
+                phrase["error"] = played.error
+                errors.append(played.error)
+            else:
+                phrase.update(
+                    first_audio_s=clip.first_audio_s,
+                    audio_duration_s=round(clip.duration_s, 4),
+                    played_s=round(played.played_s, 4),
+                )
         except Exception as exc:
             phrase["error"] = str(exc)
             errors.append(str(exc))
@@ -108,22 +117,24 @@ def run_check(config: VoiceConfig, *, fake: bool = False) -> dict[str, object]:
     }
     stop = threading.Event()
     timer: threading.Timer | None = None
-    if fake:
-        stop.set()
-    else:
-        timer = threading.Timer(_REAL_ECHO_S, stop.set)
-        timer.start()
     try:
         mic: FakeMic | MicCapture = FakeMic(config) if fake else MicCapture(config)
         recognizer: SpeechRecognizer = (
             FakeRecognizer((ECHO_PHRASE,), language=config.language)
-            if fake
+            if fake_stt
             else WhisperCpuRecognizer(
                 model_size=config.stt_model or "small",
                 language=config.language,
                 max_audio_s=config.max_utterance_s,
+                no_speech_threshold=config.no_speech_threshold,
             )
         )
+        # El eco empieza a contar cuando el micrófono y el STT ya están listos.
+        if fake:
+            stop.set()
+        else:
+            timer = threading.Timer(_REAL_ECHO_S, stop.set)
+            timer.start()
         chunk = mic.record_until(stop)
         started = time.perf_counter()
         utterance = recognizer.transcribe(chunk)
@@ -203,13 +214,15 @@ def run_benchmark(
         if fake
         else create_synthesizer(config.tts_engine, voice=config.tts_voice, language=config.language)
     )
+    fake_stt = fake or config.stt_engine == "fake"
     recognizer: SpeechRecognizer = (
         FakeRecognizer(language=config.language)
-        if fake
+        if fake_stt
         else WhisperCpuRecognizer(
             model_size=config.stt_model or "small",
             language=config.language,
             max_audio_s=config.max_utterance_s,
+            no_speech_threshold=config.no_speech_threshold,
         )
     )
 
@@ -259,7 +272,7 @@ def run_benchmark(
                 "voice": config.tts_voice,
             },
             "stt": {
-                "engine": "fake" if fake else (config.stt_engine or "whisper-cpu"),
+                "engine": "fake" if fake_stt else (config.stt_engine or "whisper-cpu"),
                 "model": config.stt_model or "small",
             },
         },

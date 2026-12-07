@@ -99,13 +99,34 @@ def test_dataset_mode_counts_partial_audio_and_confirmations() -> None:
     partial = _case(report, "up1-06")
     assert partial["expected"]["outcome"] == "repeat_request"  # type: ignore[index]
     assert partial["actual"]["outcome"] == "repeat_request"  # type: ignore[index]
-    assert partial["actual"]["repeat_rules"] == ["partial_audio"]  # type: ignore[index]
+    assert partial["actual"]["repeat_rules"] == ["low_confidence"]  # type: ignore[index]
     confirmed = _case(report, "up1-14")
     assert confirmed["confidence"] == 0.65
     assert confirmed["passed"] is True
     assert report["counts"]["confirmations"] >= 1  # type: ignore[index]
     assert report["metrics"]["confirmation_rate"] > 0  # type: ignore[index]
     assert report["failures"] == []
+
+
+def test_partial_audio_with_complete_transcript_still_fails(tmp_path: Path) -> None:
+    _write_manifest(
+        tmp_path,
+        [
+            {
+                "id": "up1-02",
+                "transcription": "ritmo de hamilton",
+                "confidence": 0.98,
+                "partial": True,
+            }
+        ],
+    )
+
+    report = _report(dataset_dir=tmp_path)
+
+    case = _case(report, "up1-02")
+    assert case["actual"]["outcome"] != "repeat_request"  # type: ignore[index]
+    assert case["passed"] is False
+    assert "missing_repeat_request" in case["reason"]  # type: ignore[operator]
 
 
 def test_low_confidence_requests_repeat(tmp_path: Path) -> None:
@@ -159,6 +180,46 @@ def test_manifest_uses_relative_audio_paths(tmp_path: Path) -> None:
     assert case["passed"] is True
 
 
+def test_read_wav_rejects_invalid_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from f1_strategist.voice import evaluation
+
+    path = tmp_path / "broken.wav"
+    path.write_bytes(b"")
+
+    class _Header:
+        def __init__(self, channels: int, rate: int) -> None:
+            self.channels = channels
+            self.rate = rate
+
+        def __enter__(self) -> _Header:
+            return self
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+        def getsampwidth(self) -> int:
+            return 2
+
+        def getnchannels(self) -> int:
+            return self.channels
+
+        def getframerate(self) -> int:
+            return self.rate
+
+        def getnframes(self) -> int:
+            return 0
+
+        def readframes(self, count: int) -> bytes:
+            return b""
+
+    monkeypatch.setattr(evaluation.wave, "open", lambda *args, **kwargs: _Header(0, 16000))
+    with pytest.raises(ValueError, match="canales"):
+        evaluation._read_wav(path)
+    monkeypatch.setattr(evaluation.wave, "open", lambda *args, **kwargs: _Header(1, 0))
+    with pytest.raises(ValueError, match="frecuencia"):
+        evaluation._read_wav(path)
+
+
 def test_manifest_validation(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="No existe el directorio"):
         load_voice_manifest(tmp_path / "missing")
@@ -176,7 +237,7 @@ def test_manifest_validation(tmp_path: Path) -> None:
 
 def test_cli_writes_json_report(tmp_path: Path) -> None:
     out_path = tmp_path / "report.json"
-    assert main(["voice", "eval", "--json", str(out_path)]) == 0
+    assert main(["voice", "eval", "--fake", "--json", str(out_path)]) == 0
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     assert payload["mode"] == "synthetic"
     assert payload["counts"]["cases"] == 30
